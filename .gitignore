@@ -1,0 +1,10 @@
+certs/
+keys/
+data/
+target/
+sample-data/*
+!sample-data/.gitkeep
+.venv/
+__pycache__/
+.DS_Store
+services/ground-ingester/ground-ingester

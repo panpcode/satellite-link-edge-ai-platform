@@ -1,0 +1,69 @@
+services:
+  redpanda:
+    image: redpandadata/redpanda:v24.2.7
+    command:
+      - redpanda start
+      - --mode dev-container
+      - --smp 1
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+    ports:
+      - "19092:19092"
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "health", "--exit-when-healthy"]
+      interval: 5s
+      retries: 20
+
+  redpanda-init:
+    image: redpandadata/redpanda:v24.2.7
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - rpk topic create eo.downlink.v1 -p 3 -X brokers=redpanda:9092 || true
+    restart: "no"
+
+  ground-ingester:
+    build: services/ground-ingester
+    depends_on:
+      redpanda-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      TLS_CERT: /app/certs/ground-ingester.crt
+      TLS_KEY: /app/certs/ground-ingester.key
+      TLS_CA: /app/certs/ca.crt
+      EDGE_KEYS_DIR: /app/keys
+      OBJECT_DIR: /data/objects
+    volumes:
+      - ./certs:/app/certs:ro
+      - ./keys:/app/keys:ro
+      - objects:/data/objects
+    ports:
+      - "8443:8443"
+      - "9102:9102"
+
+  # Runs on demand: docker compose run --rm edge-satellite-tx send ...
+  edge-satellite-tx:
+    build: services/edge-satellite-tx
+    profiles: ["edge"]
+    environment:
+      ENDPOINT: https://ground-ingester:8443/v1/downlink
+    volumes:
+      - ./certs:/app/certs:ro
+      - ./keys:/app/keys
+      - ./sample-data:/app/sample-data:ro
+
+  console:
+    image: redpandadata/console:v2.7.2
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+
+volumes:
+  objects:
