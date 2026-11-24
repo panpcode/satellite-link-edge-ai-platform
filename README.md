@@ -1,5 +1,7 @@
 # satellite-link-edge-ai-platform
 
+> **Work in progress.** The secure downlink (edge → ground) works. The vision worker, operator approval and the infrastructure code are next, see [Status](#status).
+
 A small ground segment for Earth observation imagery. An edge node (satellite or UAV) signs and compresses images and sends them over mutual TLS. The ground side checks who sent each image and that it arrived intact, stores it, and publishes an event for the analysis stage.
 
 ```
