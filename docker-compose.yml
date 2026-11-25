@@ -53,6 +53,7 @@ services:
     volumes:
       - ./certs:/app/certs:ro
       - ./keys:/app/keys
+      - ./outbox:/app/outbox
       - ./sample-data:/app/sample-data:ro
 
   console:

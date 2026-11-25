@@ -1,5 +1,6 @@
 certs/
 keys/
+outbox/
 data/
 target/
 sample-data/*

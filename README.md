@@ -4,18 +4,20 @@
 
 A small ground segment for Earth observation imagery. An edge node (satellite or UAV) signs and compresses images and sends them over mutual TLS. The ground side checks who sent each image and that it arrived intact, stores it, and publishes an event for the analysis stage.
 
-```
-edge-satellite-tx (Rust) ──mTLS──► ground-ingester (Go) ──► Redpanda ──► vision-agent-worker (Python, planned)
-  SHA-256 + Ed25519 + zstd           cert CN = sat id              eo.downlink.v1            │
-                                     signature, replay, hash                                ▼
-                                     └─► object store              operator approval (planned)
-```
+![Architecture](docs/architecture.drawio.svg)
+
+The diagram can be edited in draw.io (open `docs/architecture.drawio.svg`).
 
 Rust is used on the edge because that code runs on a constrained device and should not crash or leak memory. Go is used for the ground services, and Python for the models.
+
+Events go through Redpanda. It speaks the Kafka protocol, so the services use normal Kafka clients, but it runs as a single small process without a JVM or ZooKeeper. A full Kafka cluster is more than a project this size needs.
+
+The outbox and the object store are plain folders, not databases. The outbox holds frames the edge has not sent yet, one file each. The object store keeps received images named by their SHA-256; it moves to S3 later.
 
 ## Status
 
 - [x] Edge transmitter: SHA-256, Ed25519 signature, zstd, mTLS (rustls), retries
+- [x] Store and forward: frames that cannot be sent wait in an outbox and go out in order at the next contact
 - [x] Ground ingester: mTLS, sender identity check, signature, replay protection, Redpanda events, Prometheus metrics
 - [ ] Vision worker: YOLOv8 on aerial imagery (xView / Sentinel-2)
 - [ ] Report step: a short situation report when a detection looks unusual
@@ -30,6 +32,7 @@ Needs Docker.
 make up         # dev certs + signing key for SAT-01, then Redpanda, console, ingester
 # put some .jpg/.png/.tif files in sample-data/
 make send       # sign, compress and send everything in sample-data/
+make flush      # send frames still waiting in outbox/
 make events     # read events from eo.downlink.v1
 ```
 
@@ -60,6 +63,14 @@ SLEP/1\n<sat id>\n<seq>\n<capture time, unix ms>\n<sha256 hex>
 ```
 
 Headers: `X-Sat-Id`, `X-Seq`, `X-Capture-Ts`, `X-Payload-Sha256`, `X-Signature` (base64), `Content-Encoding: zstd`.
+
+## Store and forward
+
+A satellite only sees a ground station for a few minutes per pass. If a frame cannot be sent after the retries, the edge writes it to `outbox/<SAT-ID>/`, one file per frame, already signed and compressed. The next `send` or `flush` sends those first, oldest first, and stops at the first network failure so the order is kept. New images wait behind them, because the ingester rejects a seq lower than one it has already accepted.
+
+A queued frame keeps its seq and signature, so resending it is safe: if it actually arrived the first time, the ingester answers `duplicate`. Frames the ingester refuses (4xx) are moved to `outbox/<SAT-ID>/rejected/` to be looked at.
+
+The edge only sends files that start like a JPEG, PNG or TIFF, whatever their extension.
 
 ## Measured
 

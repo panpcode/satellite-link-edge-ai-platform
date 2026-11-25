@@ -1,14 +1,18 @@
 mod frame;
+mod link;
+mod outbox;
 
 use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use ed25519_dalek::SigningKey;
+use frame::Frame;
+use link::{Link, Outcome};
+use outbox::Outbox;
 use rand_core::OsRng;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::thread::sleep;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Parser)]
 #[command(about = "Edge node: sign, compress and downlink images over mTLS")]
@@ -26,82 +30,203 @@ enum Cmd {
         #[arg(long, default_value = "keys")]
         out_dir: PathBuf,
     },
-    /// Send image files (or every image in a directory)
+    /// Send queued frames first, then the given images (files or directories)
     Send {
-        #[arg(long, env = "SAT_ID")]
-        sat_id: String,
-        #[arg(
-            long,
-            env = "ENDPOINT",
-            default_value = "https://localhost:8443/v1/downlink"
-        )]
-        endpoint: String,
-        /// Ed25519 signing key (defaults to keys/<SAT-ID>.key)
+        #[command(flatten)]
+        link: LinkArgs,
+        /// Ed25519 signing key (default keys/<SAT-ID>.key)
         #[arg(long)]
         signing_key: Option<PathBuf>,
-        /// TLS client cert and key (default certs/<SAT-ID>.crt/.key)
-        #[arg(long)]
-        tls_cert: Option<PathBuf>,
-        #[arg(long)]
-        tls_key: Option<PathBuf>,
-        #[arg(long, default_value = "certs/ca.crt")]
-        ca: PathBuf,
-        /// Last used sequence number is kept here (default keys/<SAT-ID>.seq)
+        /// Last used sequence number (default keys/<SAT-ID>.seq)
         #[arg(long)]
         state: Option<PathBuf>,
         #[arg(long, default_value_t = 9)]
         zstd_level: i32,
-        #[arg(long, default_value_t = 4)]
-        attempts: u32,
         #[arg(required = true)]
         paths: Vec<PathBuf>,
     },
+    /// Send queued frames only
+    Flush {
+        #[command(flatten)]
+        link: LinkArgs,
+    },
+}
+
+#[derive(Args)]
+struct LinkArgs {
+    #[arg(long, env = "SAT_ID")]
+    sat_id: String,
+    #[arg(
+        long,
+        env = "ENDPOINT",
+        default_value = "https://localhost:8443/v1/downlink"
+    )]
+    endpoint: String,
+    /// TLS client cert and key (default certs/<SAT-ID>.crt/.key)
+    #[arg(long)]
+    tls_cert: Option<PathBuf>,
+    #[arg(long)]
+    tls_key: Option<PathBuf>,
+    #[arg(long, default_value = "certs/ca.crt")]
+    ca: PathBuf,
+    /// Frames not sent yet are kept in <outbox>/<SAT-ID>/
+    #[arg(long, default_value = "outbox")]
+    outbox: PathBuf,
+    #[arg(long, default_value_t = 4)]
+    attempts: u32,
+}
+
+impl LinkArgs {
+    fn open(&self) -> Result<(Link, Outbox)> {
+        let sat = &self.sat_id;
+        let cert = self
+            .tls_cert
+            .clone()
+            .unwrap_or_else(|| format!("certs/{sat}.crt").into());
+        let key = self
+            .tls_key
+            .clone()
+            .unwrap_or_else(|| format!("certs/{sat}.key").into());
+        let link = Link::new(&self.endpoint, &cert, &key, &self.ca, self.attempts)?;
+        Ok((link, Outbox::open(&self.outbox.join(sat))?))
+    }
+}
+
+#[derive(Default)]
+struct Stats {
+    delivered: usize,
+    duplicates: usize,
+    queued: usize,
+    rejected: usize,
+    invalid: usize,
 }
 
 fn main() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::Keygen { sat_id, out_dir } => keygen(&sat_id, &out_dir),
+        Cmd::Flush { link } => {
+            let (link, outbox) = link.open()?;
+            let mut st = Stats::default();
+            flush(&link, &outbox, &mut st)?;
+            finish(&st, outbox.pending()?.len())
+        }
         Cmd::Send {
-            sat_id,
-            endpoint,
+            link,
             signing_key,
-            tls_cert,
-            tls_key,
-            ca,
             state,
             zstd_level,
-            attempts,
             paths,
         } => {
-            let signing_key =
-                signing_key.unwrap_or_else(|| PathBuf::from(format!("keys/{sat_id}.key")));
-            let tls_cert = tls_cert.unwrap_or_else(|| PathBuf::from(format!("certs/{sat_id}.crt")));
-            let tls_key = tls_key.unwrap_or_else(|| PathBuf::from(format!("certs/{sat_id}.key")));
-            let state = state.unwrap_or_else(|| PathBuf::from(format!("keys/{sat_id}.seq")));
-
-            let key = load_signing_key(&signing_key)?;
-            let client = mtls_client(&tls_cert, &tls_key, &ca)?;
+            let sat = link.sat_id.clone();
+            let key =
+                load_signing_key(&signing_key.unwrap_or_else(|| format!("keys/{sat}.key").into()))?;
+            let state = state.unwrap_or_else(|| format!("keys/{sat}.seq").into());
             let files = collect_images(&paths)?;
             if files.is_empty() {
                 bail!("no images found");
             }
+            let (link, outbox) = link.open()?;
+            let mut st = Stats::default();
 
-            let mut failed = 0;
+            // The ingester only accepts increasing seq, so new frames wait
+            // behind queued ones instead of overtaking them.
+            let mut link_up = flush(&link, &outbox, &mut st)?;
             for path in &files {
+                let image = fs::read(path).with_context(|| format!("read {}", path.display()))?;
+                if frame::detect_format(&image).is_none() {
+                    eprintln!("{}: not a JPEG, PNG or TIFF, skipped", path.display());
+                    st.invalid += 1;
+                    continue;
+                }
                 let seq = next_seq(&state)?;
-                if let Err(e) = send_one(
-                    &client, &endpoint, &key, &sat_id, seq, path, zstd_level, attempts,
-                ) {
-                    eprintln!("{}: {e:#}", path.display());
-                    failed += 1;
+                let now_ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64;
+                let source = path.display().to_string();
+                let f = frame::build(&key, &sat, seq, now_ms, &image, zstd_level, &source)?;
+                if link_up {
+                    link_up = deliver(&link, &f, &mut st);
+                    if !link_up {
+                        outbox.push(&f)?;
+                        st.queued += 1;
+                    }
+                } else {
+                    outbox.push(&f)?;
+                    st.queued += 1;
                 }
             }
-            if failed > 0 {
-                bail!("{failed} of {} images not delivered", files.len());
-            }
-            Ok(())
+            finish(&st, outbox.pending()?.len())
         }
     }
+}
+
+// Returns false if the link is down; the frame then stays where it is.
+fn deliver(link: &Link, f: &Frame, st: &mut Stats) -> bool {
+    match link.deliver(f) {
+        Outcome::Accepted(t) => {
+            st.delivered += 1;
+            report(f, "accepted", t);
+        }
+        Outcome::Duplicate(t) => {
+            st.duplicates += 1;
+            report(f, "duplicate", t);
+        }
+        Outcome::Rejected(why) => {
+            st.rejected += 1;
+            eprintln!("{}  seq={}  rejected: {why}", f.source, f.seq);
+        }
+        Outcome::Unreachable(why) => {
+            eprintln!("{}  seq={}  link down: {why}", f.source, f.seq);
+            return false;
+        }
+    }
+    true
+}
+
+fn flush(link: &Link, outbox: &Outbox, st: &mut Stats) -> Result<bool> {
+    for path in outbox.pending()? {
+        let f = match outbox.load(&path) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("{e:#}, moved to rejected/");
+                outbox.reject(&path)?;
+                st.rejected += 1;
+                continue;
+            }
+        };
+        let rejected_before = st.rejected;
+        if !deliver(link, &f, st) {
+            return Ok(false);
+        }
+        if st.rejected > rejected_before {
+            outbox.reject(&path)?;
+        } else {
+            outbox.remove(&path)?;
+        }
+    }
+    Ok(true)
+}
+
+fn report(f: &Frame, what: &str, t: Duration) {
+    println!(
+        "{}  seq={} sha256={}  {} -> {} bytes ({:.0}%)  {what} in {} ms",
+        f.source,
+        f.seq,
+        &f.sha256_hex[..12],
+        f.raw_len,
+        f.compressed.len(),
+        100.0 * f.compressed.len() as f64 / f.raw_len.max(1) as f64,
+        t.as_millis()
+    );
+}
+
+fn finish(st: &Stats, still_queued: usize) -> Result<()> {
+    println!(
+        "delivered {}, duplicates {}, newly queued {}, rejected {}, skipped {}, in outbox {}",
+        st.delivered, st.duplicates, st.queued, st.rejected, st.invalid, still_queued
+    );
+    if st.rejected + st.invalid > 0 {
+        bail!("{} frames rejected or skipped", st.rejected + st.invalid);
+    }
+    Ok(())
 }
 
 fn keygen(sat_id: &str, out_dir: &Path) -> Result<()> {
@@ -147,23 +272,6 @@ fn load_signing_key(path: &Path) -> Result<SigningKey> {
     Ok(SigningKey::from_bytes(&bytes))
 }
 
-fn mtls_client(cert: &Path, key: &Path, ca: &Path) -> Result<reqwest::blocking::Client> {
-    let mut pem = fs::read(cert).with_context(|| format!("read {}", cert.display()))?;
-    pem.extend(fs::read(key).with_context(|| format!("read {}", key.display()))?);
-    let ca = reqwest::Certificate::from_pem(
-        &fs::read(ca).with_context(|| format!("read {}", ca.display()))?,
-    )?;
-    Ok(reqwest::blocking::Client::builder()
-        .use_rustls_tls()
-        .tls_built_in_root_certs(false)
-        .add_root_certificate(ca)
-        .identity(reqwest::Identity::from_pem(&pem)?)
-        .min_tls_version(reqwest::tls::Version::TLS_1_3)
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(60))
-        .build()?)
-}
-
 fn collect_images(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
     let is_image = |p: &Path| {
         matches!(
@@ -190,7 +298,7 @@ fn collect_images(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
-// Seq is saved before sending, so a crash can leave a gap but never reuse a number.
+// Saved before sending, so a crash can leave a gap but never reuse a number.
 fn next_seq(state: &Path) -> Result<u64> {
     let last = match fs::read_to_string(state) {
         Ok(s) => s
@@ -205,74 +313,4 @@ fn next_seq(state: &Path) -> Result<u64> {
     fs::write(&tmp, next.to_string())?;
     fs::rename(&tmp, state)?;
     Ok(next)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn send_one(
-    client: &reqwest::blocking::Client,
-    endpoint: &str,
-    key: &SigningKey,
-    sat_id: &str,
-    seq: u64,
-    path: &Path,
-    zstd_level: i32,
-    attempts: u32,
-) -> Result<()> {
-    let image = fs::read(path)?;
-    let capture_ts_ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64;
-    let f = frame::build(key, sat_id, seq, capture_ts_ms, &image, zstd_level)?;
-
-    let mut backoff = Duration::from_millis(500);
-    for attempt in 1..=attempts {
-        let start = Instant::now();
-        let res = client
-            .post(endpoint)
-            .header("X-Sat-Id", &f.sat_id)
-            .header("X-Seq", f.seq.to_string())
-            .header("X-Capture-Ts", f.capture_ts_ms.to_string())
-            .header("X-Payload-Sha256", &f.sha256_hex)
-            .header("X-Signature", &f.signature_b64)
-            .header("Content-Encoding", "zstd")
-            .header("Content-Type", "application/octet-stream")
-            .body(f.compressed.clone())
-            .send();
-
-        let retry_reason = match res {
-            Ok(r) if r.status().is_success() => {
-                println!(
-                    "{}  seq={} sha256={}  {} -> {} bytes ({:.0}%)  {} in {} ms",
-                    path.display(),
-                    f.seq,
-                    &f.sha256_hex[..12],
-                    f.raw_len,
-                    f.compressed.len(),
-                    100.0 * f.compressed.len() as f64 / f.raw_len.max(1) as f64,
-                    if r.status() == reqwest::StatusCode::OK {
-                        "duplicate"
-                    } else {
-                        "accepted"
-                    },
-                    start.elapsed().as_millis()
-                );
-                return Ok(());
-            }
-            Ok(r) if r.status().is_server_error() => format!("HTTP {}", r.status()),
-            Ok(r) => bail!(
-                "rejected: HTTP {} {}",
-                r.status(),
-                r.text().unwrap_or_default().trim()
-            ),
-            Err(e) => format!("{e}"),
-        };
-        if attempt == attempts {
-            bail!("gave up after {attempts} attempts: {retry_reason}");
-        }
-        eprintln!(
-            "{}: attempt {attempt} failed ({retry_reason}), retrying in {backoff:?}",
-            path.display()
-        );
-        sleep(backoff);
-        backoff *= 2;
-    }
-    unreachable!()
 }

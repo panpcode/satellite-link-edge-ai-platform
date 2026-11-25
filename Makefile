@@ -3,7 +3,7 @@ SAT ?= SAT-01
 IMAGES ?= sample-data
 EDGE = docker compose run --rm edge-satellite-tx
 
-.PHONY: certs keys up down logs send events
+.PHONY: certs keys up down logs send flush events
 
 # Dev CA + server cert + one client cert per satellite
 certs:
@@ -24,6 +24,10 @@ logs:
 
 send:
 	$(EDGE) send --sat-id $(SAT) $(IMAGES)
+
+# Send frames left in outbox/ by an earlier send
+flush:
+	$(EDGE) flush --sat-id $(SAT)
 
 events:
 	docker compose exec redpanda rpk topic consume eo.downlink.v1 -o start -n 10 -f '%v\n'
