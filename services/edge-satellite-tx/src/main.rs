@@ -314,3 +314,21 @@ fn next_seq(state: &Path) -> Result<u64> {
     fs::rename(&tmp, state)?;
     Ok(next)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seq_increases_and_survives_restart() {
+        let p = std::env::temp_dir().join(format!("seq-test-{}.seq", std::process::id()));
+        let _ = fs::remove_file(&p);
+        assert_eq!(next_seq(&p).unwrap(), 1);
+        assert_eq!(next_seq(&p).unwrap(), 2);
+        fs::write(&p, "41\n").unwrap();
+        assert_eq!(next_seq(&p).unwrap(), 42);
+        fs::write(&p, "garbage").unwrap();
+        assert!(next_seq(&p).is_err());
+        fs::remove_file(&p).unwrap();
+    }
+}

@@ -49,3 +49,32 @@ impl Outbox {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::SigningKey;
+
+    #[test]
+    fn pending_in_seq_order() {
+        let dir = std::env::temp_dir().join(format!("outbox-test-{}", std::process::id()));
+        let ob = Outbox::open(&dir).unwrap();
+        let key = SigningKey::from_bytes(&[3u8; 32]);
+        for seq in [10, 2, 100] {
+            let f = crate::frame::build(&key, "SAT-01", seq, 1, b"img", 1, "x").unwrap();
+            ob.push(&f).unwrap();
+        }
+        let seqs: Vec<u64> = ob
+            .pending()
+            .unwrap()
+            .iter()
+            .map(|p| ob.load(p).unwrap().seq)
+            .collect();
+        assert_eq!(seqs, vec![2, 10, 100]);
+
+        let first = &ob.pending().unwrap()[0];
+        ob.reject(first).unwrap();
+        assert_eq!(ob.pending().unwrap().len(), 2);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

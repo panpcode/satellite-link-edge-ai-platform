@@ -19,6 +19,7 @@ The outbox and the object store are plain folders, not databases. The outbox hol
 - [x] Edge transmitter: SHA-256, Ed25519 signature, zstd, mTLS (rustls), retries
 - [x] Store and forward: frames that cannot be sent wait in an outbox and go out in order at the next contact
 - [x] Ground ingester: mTLS, sender identity check, signature, replay protection, Redpanda events, Prometheus metrics
+- [x] Shared test vector: Rust and Go agree on the signed message byte for byte
 - [ ] Vision worker: YOLOv8 on aerial imagery (xView / Sentinel-2)
 - [ ] Report step: a short situation report when a detection looks unusual
 - [ ] Operator approval: reports wait in `PENDING_REVIEW` until approved or rejected, with an audit log
@@ -26,7 +27,7 @@ The outbox and the object store are plain folders, not databases. The outbox hol
 
 ## Quick start
 
-Needs Docker.
+Needs Docker. Go 1.26 for running the Go tests outside Docker.
 
 ```bash
 make up         # dev certs + signing key for SAT-01, then Redpanda, console, ingester
@@ -34,6 +35,7 @@ make up         # dev certs + signing key for SAT-01, then Redpanda, console, in
 make send       # sign, compress and send everything in sample-data/
 make flush      # send frames still waiting in outbox/
 make events     # read events from eo.downlink.v1
+make test       # Go and Rust tests
 ```
 
 Redpanda console: http://localhost:8080. Metrics: http://localhost:9102/metrics.

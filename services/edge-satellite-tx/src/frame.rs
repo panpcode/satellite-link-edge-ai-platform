@@ -108,3 +108,65 @@ impl Frame {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Same vector is checked in ground-ingester/verify_test.go
+    #[test]
+    fn shared_vector() {
+        let key = SigningKey::from_bytes(&[7u8; 32]);
+        let f = build(&key, "SAT-01", 42, 1764201600000, b"hello orbit", 3, "t").unwrap();
+        assert_eq!(
+            f.sha256_hex,
+            "aa03d210a8898fd28c8de96984f0bdf0c4dc7bc32e5db49769c65094c84c13e4"
+        );
+        assert_eq!(
+            B64.encode(key.verifying_key().to_bytes()),
+            "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+        );
+        assert_eq!(
+            f.signature_b64,
+            "3+flVkZvO/aBOKyaSmZY3Ia5gLzC0TB55ZxhaK/Orib6iA25klFv6xPLpMcNRJdGOYwCbLkLJq5QcraZMX3zDA=="
+        );
+    }
+
+    #[test]
+    fn compress_roundtrip() {
+        let key = SigningKey::from_bytes(&[1u8; 32]);
+        let img = vec![42u8; 10_000];
+        let f = build(&key, "SAT-01", 1, 1, &img, 3, "t").unwrap();
+        assert!(f.compressed.len() < img.len());
+        assert_eq!(
+            zstd::bulk::decompress(&f.compressed, img.len()).unwrap(),
+            img
+        );
+    }
+
+    #[test]
+    fn outbox_encoding_roundtrip() {
+        let key = SigningKey::from_bytes(&[1u8; 32]);
+        // compressed bytes may contain "\n\n" themselves
+        let img: Vec<u8> = (0..5000u32).map(|i| (i % 7) as u8 + b'\n').collect();
+        let f = build(&key, "SAT-01", 9, 1700000000000, &img, 3, "a/b.png").unwrap();
+        assert_eq!(Frame::decode(&f.encode()).unwrap(), f);
+        assert!(Frame::decode(b"version=SLEP/9\n\n").is_err());
+    }
+
+    #[test]
+    fn image_formats() {
+        assert_eq!(
+            detect_format(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some(ImageFormat::Jpeg)
+        );
+        assert_eq!(
+            detect_format(b"\x89PNG\r\n\x1a\n...."),
+            Some(ImageFormat::Png)
+        );
+        assert_eq!(detect_format(b"II*\0...."), Some(ImageFormat::Tiff));
+        assert_eq!(detect_format(b"MM\0*...."), Some(ImageFormat::Tiff));
+        assert_eq!(detect_format(b"GIF89a"), None);
+        assert_eq!(detect_format(b""), None);
+    }
+}
