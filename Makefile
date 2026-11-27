@@ -3,7 +3,7 @@ SAT ?= SAT-01
 IMAGES ?= sample-data
 EDGE = docker compose run --rm edge-satellite-tx
 
-.PHONY: certs keys up down logs send flush events detections test
+.PHONY: certs keys up down logs send flush events detections alerts reports approve reject test
 
 # Dev CA + server cert + one client cert per satellite
 certs:
@@ -35,7 +35,19 @@ events:
 detections:
 	docker compose exec redpanda rpk topic consume eo.detections.v1 -o start -n 10 -f '%v\n'
 
+alerts:
+	docker compose exec redpanda rpk topic consume eo.alerts.v1 -o start -n 10 -f '%v\n'
+
+reports:
+	@curl -s 'localhost:8090/v1/reports?status=PENDING_REVIEW' | jq -r '.[] | "\(.id)  \(.summary)"'
+
+# make approve ID=3 OPERATOR=alice NOTE="checked"
+approve reject:
+	@curl -s -X POST localhost:8090/v1/reports/$(ID)/decision -H 'X-Operator: $(OPERATOR)' \
+		-d '{"decision":"$@","note":"$(NOTE)"}' -w '\n'
+
 test:
 	cd services/ground-ingester && go test -race ./...
+	cd services/review-service && go test -race ./...
 	docker run --rm -v $(PWD)/services/edge-satellite-tx:/src -v slp-cargo:/usr/local/cargo/registry -v slp-target:/src/target -w /src rust:1-slim-bookworm cargo test --locked
 	docker run --rm -v $(PWD)/services/vision-worker:/src -w /src python:3.12-slim sh -c 'pip install -q pytest && python -m pytest -q'

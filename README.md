@@ -23,8 +23,9 @@ The outbox and the object store are plain folders, not databases. The outbox hol
 - [x] Shared test vector: Rust and Go agree on the signed message byte for byte
 - [x] Vision worker: YOLOv8 on every received image, detections to Redpanda
 - [ ] Model trained on overhead imagery (xView / DOTA)
-- [ ] Report step: a short situation report when a detection looks unusual
-- [ ] Operator approval: reports wait in `PENDING_REVIEW` until approved or rejected, with an audit log
+- [x] Report step: a short report when a watched object is detected
+- [x] Operator approval: reports wait in `PENDING_REVIEW` until approved or rejected, with an audit log
+- [ ] Operator login instead of a name in a header
 - [ ] Keycloak (operator login) and Vault (keys), Helm chart, Terraform, Grafana
 
 ## Quick start
@@ -38,6 +39,9 @@ make send       # sign, compress and send everything in sample-data/
 make flush      # send frames still waiting in outbox/
 make events     # read events from eo.downlink.v1
 make detections # read detections from eo.detections.v1
+make reports    # reports waiting for review
+make approve ID=1 OPERATOR=alice NOTE="seen it"   # or make reject ...
+make alerts     # read alerts from eo.alerts.v1
 make test       # Go, Rust and Python tests
 ```
 
@@ -92,6 +96,24 @@ The offset is committed only after the result is written, so a crash means the i
 
 The model is the stock `yolov8n` trained on COCO, which knows cars, trucks, boats and planes but has not seen them from above. It is there to get the pipeline working. Fine-tuning on xView or DOTA is a separate step.
 
+## Review
+
+Nothing leaves the ground segment without a person looking at it. The review service reads `eo.detections.v1` and creates a report when a watched label (`WATCH_LABELS`, default airplane, boat, truck, bus) is detected with at least `MIN_CONFIDENCE` (0.5). The report text is built from the detections, for example:
+
+```
+SAT-01 seq 9, captured 2026-11-28 13:24 UTC: 1 bus (0.87). Also seen: 4 person.
+```
+
+Reports are stored in Postgres with status `PENDING_REVIEW`. An operator approves or rejects each one, once. Every step (created, approved, rejected) goes into `audit_log` with who and when, in the same transaction as the status change.
+
+An approved report is published to `eo.alerts.v1`. The approval is saved first and a separate loop sends the alert and marks it sent, so if Redpanda is down the alert goes out later instead of being lost.
+
+| Method | Path | |
+|---|---|---|
+| GET | `/v1/reports?status=PENDING_REVIEW` | list |
+| GET | `/v1/reports/{id}` | one report with its audit trail |
+| POST | `/v1/reports/{id}/decision` | `{"decision":"approve"\|"reject","note":"..."}` |
+
 ## Measured
 
 On a Mac (M4 Pro), Docker Desktop, 0.8 MB test images:
@@ -115,5 +137,6 @@ These are local numbers. They say nothing about a real radio link.
 services/edge-satellite-tx   Rust, runs on the edge node
 services/ground-ingester     Go, receives and checks downlinks
 services/vision-worker       Python, object detection
+services/review-service      Go, reports, operator decisions, alerts
 scripts/gen-certs.sh         dev CA and certificates
 ```

@@ -21,7 +21,7 @@ services:
         condition: service_healthy
     entrypoint: ["/bin/sh", "-c"]
     command:
-      - rpk topic create eo.downlink.v1 eo.detections.v1 -p 3 -X brokers=redpanda:9092 || true
+      - rpk topic create eo.downlink.v1 eo.detections.v1 eo.alerts.v1 -p 3 -X brokers=redpanda:9092 || true
     restart: "no"
 
   postgres:
@@ -74,6 +74,22 @@ services:
       - objects:/data/objects:ro
     ports:
       - "9103:9103"
+
+  review-service:
+    build: services/review-service
+    depends_on:
+      redpanda-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      DATABASE_URL: postgres://ground:ground@postgres:5432/ground
+      WATCH_LABELS: airplane,boat,truck,bus
+      MIN_CONFIDENCE: "0.5"
+    ports:
+      - "8090:8090"
+      - "9104:9104"
 
   # Runs on demand: docker compose run --rm edge-satellite-tx send ...
   edge-satellite-tx:
