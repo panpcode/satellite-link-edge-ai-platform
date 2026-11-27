@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -113,44 +112,6 @@ func (r KeyRegistry) VerifySignature(f *Frame) error {
 
 // Seq must increase per satellite. Resending the last frame (same seq and
 // hash) is a duplicate, not a replay, so the edge can retry after a lost response.
-type ReplayGuard struct {
-	mu   sync.Mutex
-	last map[string]lastFrame
-}
-
-type lastFrame struct {
-	seq uint64
-	sha string
-}
-
-var ErrDuplicate = errors.New("duplicate of last accepted frame")
-
-func NewReplayGuard() *ReplayGuard { return &ReplayGuard{last: map[string]lastFrame{}} }
-
-func (g *ReplayGuard) Check(f *Frame) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	l, seen := g.last[f.SatID]
-	switch {
-	case !seen || f.Seq > l.seq:
-		return nil
-	case f.Seq == l.seq && f.SHA256 == l.sha:
-		return ErrDuplicate
-	default:
-		return reject(http.StatusConflict, "seq %d not after last accepted %d for %s", f.Seq, l.seq, f.SatID)
-	}
-}
-
-func (g *ReplayGuard) Commit(f *Frame) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if l, seen := g.last[f.SatID]; seen && f.Seq <= l.seq {
-		return reject(http.StatusConflict, "seq %d lost a race to %d for %s", f.Seq, l.seq, f.SatID)
-	}
-	g.last[f.SatID] = lastFrame{seq: f.Seq, sha: f.SHA256}
-	return nil
-}
-
 func Decompress(body io.Reader, maxBytes int64) ([]byte, error) {
 	dec, err := zstd.NewReader(body, zstd.WithDecoderMaxMemory(uint64(maxBytes)), zstd.WithDecoderConcurrency(1))
 	if err != nil {

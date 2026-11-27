@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"testing"
 
@@ -81,12 +82,12 @@ func (m *memPublisher) Publish(_ context.Context, ev *DownlinkEvent) error {
 }
 func (m *memPublisher) Close() {}
 
-func newTestServer(t *testing.T) (*Server, *memPublisher) {
+func newTestServer(t *testing.T, replay Replay) (*Server, *memPublisher) {
 	pub := &memPublisher{}
 	return &Server{
 		cfg:    Config{ObjectDir: t.TempDir(), MaxImageBytes: 1 << 20},
 		keys:   KeyRegistry{"SAT-01": testKey().Public().(ed25519.PublicKey)},
-		replay: NewReplayGuard(),
+		replay: replay,
 		pub:    pub,
 		log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}, pub
@@ -117,15 +118,39 @@ func TestDownlink(t *testing.T) {
 		{"payload changed after signing", req{"SAT-01", "SAT-01", 11, img, testKey(), true}, http.StatusUnprocessableEntity},
 		{"next seq", req{"SAT-01", "SAT-01", 11, []byte("next"), testKey(), false}, http.StatusAccepted},
 	}
-	s, pub := newTestServer(t)
-	for _, c := range cases {
-		if got := status(s, c.q.build(t)); got != c.want {
-			t.Errorf("%s: got %d, want %d", c.name, got, c.want)
-		}
+	for name, replay := range replayStores(t) {
+		t.Run(name, func(t *testing.T) {
+			s, pub := newTestServer(t, replay)
+			for _, c := range cases {
+				if got := status(s, c.q.build(t)); got != c.want {
+					t.Errorf("%s: got %d, want %d", c.name, got, c.want)
+				}
+			}
+			if len(pub.events) != 2 {
+				t.Fatalf("published %d events, want 2", len(pub.events))
+			}
+		})
 	}
-	if len(pub.events) != 2 {
-		t.Fatalf("published %d events, want 2", len(pub.events))
+}
+
+// Postgres runs only when TEST_DATABASE_URL is set, e.g. against the compose database.
+func replayStores(t *testing.T) map[string]Replay {
+	stores := map[string]Replay{"memory": NewReplayGuard()}
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		return stores
 	}
+	ctx := context.Background()
+	pg, err := NewPGReplay(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pg.Close)
+	if _, err := pg.db.Exec(ctx, `DELETE FROM satellite_seq WHERE sat_id = 'SAT-01'`); err != nil {
+		t.Fatal(err)
+	}
+	stores["postgres"] = pg
+	return stores
 }
 
 func TestDecompressLimit(t *testing.T) {

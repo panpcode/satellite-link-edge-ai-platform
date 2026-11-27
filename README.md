@@ -19,6 +19,7 @@ The outbox and the object store are plain folders, not databases. The outbox hol
 - [x] Edge transmitter: SHA-256, Ed25519 signature, zstd, mTLS (rustls), retries
 - [x] Store and forward: frames that cannot be sent wait in an outbox and go out in order at the next contact
 - [x] Ground ingester: mTLS, sender identity check, signature, replay protection, Redpanda events, Prometheus metrics
+- [x] Replay state in Postgres, so it survives an ingester restart
 - [x] Shared test vector: Rust and Go agree on the signed message byte for byte
 - [x] Vision worker: YOLOv8 on every received image, detections to Redpanda
 - [ ] Model trained on overhead imagery (xView / DOTA)
@@ -37,7 +38,7 @@ make send       # sign, compress and send everything in sample-data/
 make flush      # send frames still waiting in outbox/
 make events     # read events from eo.downlink.v1
 make detections # read detections from eo.detections.v1
-make test       # Go and Rust tests
+make test       # Go, Rust and Python tests
 ```
 
 Redpanda console: http://localhost:8080. Metrics: http://localhost:9102/metrics (ingester), http://localhost:9103/metrics (vision worker).
@@ -57,6 +58,8 @@ Every request goes through these checks, cheapest first. The first one that fail
 | SHA-256 of the image equals the signed hash | 422 |
 
 The TLS certificate and the signing key are separate on purpose. TLS only protects one hop. The signature stays with the image, so it can still be checked after the image has passed through a relay or been stored and forwarded later.
+
+The last accepted seq per satellite is stored in Postgres (`satellite_seq`). The update only succeeds if the new seq is higher, so two copies of the same frame arriving at once cannot both be accepted. Without `DATABASE_URL` the ingester keeps it in memory, which is fine for tests.
 
 Retries are safe. If the response is lost, the edge sends the same frame again with the same seq, and the ingester answers `200 duplicate` instead of storing it twice.
 
@@ -103,7 +106,6 @@ These are local numbers. They say nothing about a real radio link.
 
 ## Known limits
 
-- The last accepted seq is kept in memory, so after an ingester restart an old frame could be replayed. It should be stored in Redis or Postgres.
 - Images are stored on a local volume. S3 with server-side encryption comes with the Terraform part.
 - Keys and certificates are generated locally for development. No revocation yet.
 

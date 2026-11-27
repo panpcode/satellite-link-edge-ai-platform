@@ -24,13 +24,31 @@ services:
       - rpk topic create eo.downlink.v1 eo.detections.v1 -p 3 -X brokers=redpanda:9092 || true
     restart: "no"
 
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ground
+      POSTGRES_USER: ground
+      POSTGRES_PASSWORD: ground
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "ground"]
+      interval: 3s
+      retries: 20
+
   ground-ingester:
     build: services/ground-ingester
     depends_on:
       redpanda-init:
         condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
     environment:
       KAFKA_BROKERS: redpanda:9092
+      DATABASE_URL: postgres://ground:ground@postgres:5432/ground
       TLS_CERT: /app/certs/ground-ingester.crt
       TLS_KEY: /app/certs/ground-ingester.key
       TLS_CA: /app/certs/ca.crt
@@ -81,3 +99,4 @@ services:
 
 volumes:
   objects:
+  pgdata:

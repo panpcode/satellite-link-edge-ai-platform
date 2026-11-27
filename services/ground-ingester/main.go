@@ -41,6 +41,7 @@ type Config struct {
 	CertFile, KeyFile, CAFile string
 	KeysDir, ObjectDir        string
 	Brokers, Topic            string
+	DatabaseURL               string
 	MaxImageBytes             int64
 }
 
@@ -55,6 +56,7 @@ func configFromEnv() Config {
 		KeysDir:       env("EDGE_KEYS_DIR", "keys"),
 		ObjectDir:     env("OBJECT_DIR", "data/objects"),
 		Brokers:       os.Getenv("KAFKA_BROKERS"),
+		DatabaseURL:   os.Getenv("DATABASE_URL"),
 		Topic:         env("KAFKA_TOPIC", "eo.downlink.v1"),
 		MaxImageBytes: max,
 	}
@@ -70,7 +72,7 @@ func env(k, def string) string {
 type Server struct {
 	cfg    Config
 	keys   KeyRegistry
-	replay *ReplayGuard
+	replay Replay
 	pub    Publisher
 	log    *slog.Logger
 }
@@ -124,7 +126,7 @@ func (s *Server) ingest(r *http.Request) (*DownlinkEvent, error) {
 	if err := s.keys.VerifySignature(f); err != nil {
 		return nil, err
 	}
-	if err := s.replay.Check(f); err != nil {
+	if err := s.replay.Check(r.Context(), f); err != nil {
 		return nil, err
 	}
 
@@ -141,7 +143,7 @@ func (s *Server) ingest(r *http.Request) (*DownlinkEvent, error) {
 	if err := writeFileAtomic(path, image); err != nil {
 		return nil, err
 	}
-	if err := s.replay.Commit(f); err != nil {
+	if err := s.replay.Commit(r.Context(), f); err != nil {
 		return nil, err
 	}
 
@@ -233,7 +235,19 @@ func run(log *slog.Logger) error {
 	}
 	defer pub.Close()
 
-	s := &Server{cfg: cfg, keys: keys, replay: NewReplayGuard(), pub: pub, log: log}
+	var replay Replay = NewReplayGuard()
+	if cfg.DatabaseURL != "" {
+		pg, err := NewPGReplay(context.Background(), cfg.DatabaseURL)
+		if err != nil {
+			return err
+		}
+		defer pg.Close()
+		replay = pg
+	} else {
+		log.Warn("DATABASE_URL not set, replay state is kept in memory only")
+	}
+
+	s := &Server{cfg: cfg, keys: keys, replay: replay, pub: pub, log: log}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/downlink", s.handleDownlink)
 	srv := &http.Server{
@@ -252,7 +266,7 @@ func run(log *slog.Logger) error {
 	errc := make(chan error, 2)
 	go func() { errc <- srv.ListenAndServeTLS("", "") }()
 	go func() { errc <- opsSrv.ListenAndServe() }()
-	log.Info("listening", "addr", cfg.Addr, "metrics", cfg.MetricsAddr, "satellites", len(keys), "kafka", cfg.Brokers != "")
+	log.Info("listening", "addr", cfg.Addr, "metrics", cfg.MetricsAddr, "satellites", len(keys), "kafka", cfg.Brokers != "", "postgres", cfg.DatabaseURL != "")
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
