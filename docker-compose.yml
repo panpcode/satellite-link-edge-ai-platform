@@ -21,7 +21,7 @@ services:
         condition: service_healthy
     entrypoint: ["/bin/sh", "-c"]
     command:
-      - rpk topic create eo.downlink.v1 -p 3 -X brokers=redpanda:9092 || true
+      - rpk topic create eo.downlink.v1 eo.detections.v1 -p 3 -X brokers=redpanda:9092 || true
     restart: "no"
 
   ground-ingester:
@@ -43,6 +43,19 @@ services:
     ports:
       - "8443:8443"
       - "9102:9102"
+
+  vision-worker:
+    build: services/vision-worker
+    depends_on:
+      redpanda-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      OBJECT_DIR: /data/objects
+    volumes:
+      - objects:/data/objects:ro
+    ports:
+      - "9103:9103"
 
   # Runs on demand: docker compose run --rm edge-satellite-tx send ...
   edge-satellite-tx:

@@ -20,7 +20,8 @@ The outbox and the object store are plain folders, not databases. The outbox hol
 - [x] Store and forward: frames that cannot be sent wait in an outbox and go out in order at the next contact
 - [x] Ground ingester: mTLS, sender identity check, signature, replay protection, Redpanda events, Prometheus metrics
 - [x] Shared test vector: Rust and Go agree on the signed message byte for byte
-- [ ] Vision worker: YOLOv8 on aerial imagery (xView / Sentinel-2)
+- [x] Vision worker: YOLOv8 on every received image, detections to Redpanda
+- [ ] Model trained on overhead imagery (xView / DOTA)
 - [ ] Report step: a short situation report when a detection looks unusual
 - [ ] Operator approval: reports wait in `PENDING_REVIEW` until approved or rejected, with an audit log
 - [ ] Keycloak (operator login) and Vault (keys), Helm chart, Terraform, Grafana
@@ -35,10 +36,11 @@ make up         # dev certs + signing key for SAT-01, then Redpanda, console, in
 make send       # sign, compress and send everything in sample-data/
 make flush      # send frames still waiting in outbox/
 make events     # read events from eo.downlink.v1
+make detections # read detections from eo.detections.v1
 make test       # Go and Rust tests
 ```
 
-Redpanda console: http://localhost:8080. Metrics: http://localhost:9102/metrics.
+Redpanda console: http://localhost:8080. Metrics: http://localhost:9102/metrics (ingester), http://localhost:9103/metrics (vision worker).
 
 ## How a downlink is checked
 
@@ -74,6 +76,19 @@ A queued frame keeps its seq and signature, so resending it is safe: if it actua
 
 The edge only sends files that start like a JPEG, PNG or TIFF, whatever their extension.
 
+## Vision worker
+
+The worker reads `eo.downlink.v1`, loads the image from the object store, checks its SHA-256 again and runs YOLOv8. The result goes to `eo.detections.v1`:
+
+```json
+{"sat_id":"SAT-01","seq":9,"sha256":"c020...","model":"yolov8n","inference_ms":93.4,
+ "width":810,"height":1080,"detections":[{"label":"bus","confidence":0.873,"box":[23.0,231.2,804.9,756.6]}]}
+```
+
+The offset is committed only after the result is written, so a crash means the image is analysed again, not lost. An event that cannot be processed (missing file, wrong hash) is logged and skipped so it does not block the partition.
+
+The model is the stock `yolov8n` trained on COCO, which knows cars, trucks, boats and planes but has not seen them from above. It is there to get the pipeline working. Fine-tuning on xView or DOTA is a separate step.
+
 ## Measured
 
 On a Mac (M4 Pro), Docker Desktop, 0.8 MB test images:
@@ -82,6 +97,7 @@ On a Mac (M4 Pro), Docker Desktop, 0.8 MB test images:
 |---|---|
 | First frame (includes TLS handshake and first Kafka produce) | ~350 ms |
 | Each following frame, request to event in Redpanda | 2–3 ms |
+| YOLOv8n on CPU in Docker, per image | ~100 ms |
 
 These are local numbers. They say nothing about a real radio link.
 
@@ -96,5 +112,6 @@ These are local numbers. They say nothing about a real radio link.
 ```
 services/edge-satellite-tx   Rust, runs on the edge node
 services/ground-ingester     Go, receives and checks downlinks
+services/vision-worker       Python, object detection
 scripts/gen-certs.sh         dev CA and certificates
 ```

@@ -9,3 +9,4 @@ sample-data/*
 __pycache__/
 .DS_Store
 services/ground-ingester/ground-ingester
+.pytest_cache/
