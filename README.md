@@ -92,7 +92,7 @@ Nothing leaves the ground segment without a person looking at it. The review ser
 SAT-01 seq 9, captured 2026-11-28 13:24 UTC: 1 bus (0.87). Also seen: 4 person.
 ```
 
-Reports are stored in Postgres with status `PENDING_REVIEW`. An operator approves or rejects each one, once. Every step (created, approved, rejected) goes into `audit_log` with who and when, in the same transaction as the status change.
+Reports are stored in Postgres with status `PENDING_REVIEW`, one per frame (satellite and seq), so a redelivered event does not create a second report. An operator approves or rejects each one, once. Every step (created, approved, rejected) goes into `audit_log` with who and when, in the same transaction as the status change.
 
 An approved report is published to `eo.alerts.v1`. The approval is saved first and a separate loop sends the alert and marks it sent, so if Redpanda is down the alert goes out later instead of being lost.
 

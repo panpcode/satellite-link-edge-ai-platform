@@ -40,6 +40,7 @@ func TestReviewFlow(t *testing.T) {
 	png = append(png, strconv.FormatInt(time.Now().UnixNano(), 10)...)
 	sum := sha256.Sum256(png)
 	ev.SHA256 = hex.EncodeToString(sum[:])
+	ev.SatID, ev.Seq = "SAT-TEST", uint64(time.Now().UnixNano())
 	objects := t.TempDir()
 	hits := ParseRule("truck,boat", 0.5).Matches(ev)
 
@@ -52,8 +53,18 @@ func TestReviewFlow(t *testing.T) {
 		_, _ = store.db.Exec(ctx, `DELETE FROM reports WHERE id = $1`, id)
 	})
 	if again, err := store.Create(ctx, ev, "x", hits); err != nil || again != 0 {
-		t.Fatalf("second create should be a no-op: id=%d err=%v", again, err)
+		t.Fatalf("redelivered event should be a no-op: id=%d err=%v", again, err)
 	}
+	next := *ev
+	next.Seq++
+	resent, err := store.Create(ctx, &next, "same picture, new frame", hits)
+	if err != nil || resent == 0 {
+		t.Fatalf("same picture in a new frame should get its own report: id=%d err=%v", resent, err)
+	}
+	t.Cleanup(func() {
+		_, _ = store.db.Exec(ctx, `DELETE FROM audit_log WHERE report_id = $1`, resent)
+		_, _ = store.db.Exec(ctx, `DELETE FROM reports WHERE id = $1`, resent)
+	})
 
 	auth, sign := testAuth(t)
 	s := &Server{store: store, log: slog.New(slog.NewTextHandler(io.Discard, nil)), kick: make(chan struct{}, 1), objectDir: objects}

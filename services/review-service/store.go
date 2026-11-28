@@ -24,7 +24,7 @@ var (
 const schema = `
 CREATE TABLE IF NOT EXISTS reports (
 	id            bigserial PRIMARY KEY,
-	sha256        text NOT NULL UNIQUE,
+	sha256        text NOT NULL,
 	sat_id        text NOT NULL,
 	seq           bigint NOT NULL,
 	captured_at   timestamptz NOT NULL,
@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS reports (
 	note          text,
 	alert_sent_at timestamptz
 );
+-- One report per frame. Older databases had the image hash as the unique key.
+ALTER TABLE reports DROP CONSTRAINT IF EXISTS reports_sha256_key;
+CREATE UNIQUE INDEX IF NOT EXISTS reports_frame ON reports (sat_id, seq);
 CREATE INDEX IF NOT EXISTS reports_status ON reports (status, created_at);
 CREATE INDEX IF NOT EXISTS reports_unsent ON reports (id) WHERE status = 'APPROVED' AND alert_sent_at IS NULL;
 
@@ -94,8 +97,9 @@ func OpenStore(ctx context.Context, url string) (*Store, error) {
 
 func (s *Store) Close() { s.db.Close() }
 
-// Create is idempotent on sha256, so a redelivered detection event does not
-// create a second report. It returns 0 if the report already existed.
+// Create is idempotent on (sat_id, seq), so a redelivered detection event does
+// not create a second report, but the same picture sent again in a new frame
+// does. It returns 0 if the report already existed.
 func (s *Store) Create(ctx context.Context, ev *DetectionEvent, summary string, hits []Detection) (int64, error) {
 	dets, err := json.Marshal(hits)
 	if err != nil {
@@ -106,7 +110,7 @@ func (s *Store) Create(ctx context.Context, ev *DetectionEvent, summary string, 
 		err := tx.QueryRow(ctx, `
 			INSERT INTO reports (sha256, sat_id, seq, captured_at, object_uri, model, summary, detections)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-			ON CONFLICT (sha256) DO NOTHING RETURNING id`,
+			ON CONFLICT (sat_id, seq) DO NOTHING RETURNING id`,
 			ev.SHA256, ev.SatID, int64(ev.Seq), time.UnixMilli(ev.CaptureTsMs), ev.ObjectURI, ev.Model, summary, dets,
 		).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
