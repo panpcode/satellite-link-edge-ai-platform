@@ -1,0 +1,3 @@
+region      = "eu-central-1"
+environment = "dev"
+bucket_name = "ground-objects-dev-REPLACE-ME"

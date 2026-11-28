@@ -1,0 +1,61 @@
+image:
+  registry: ghcr.io/panpcode/satellite-link-edge-ai-platform
+  tag: ""          # defaults to the chart appVersion
+  pullPolicy: IfNotPresent
+
+# Services the chart does not install. Use your own Redpanda/Kafka, Postgres,
+# Vault and Keycloak, or the upstream charts.
+kafka:
+  brokers: redpanda.redpanda.svc:9092
+postgres:
+  # Secret with key DATABASE_URL
+  secret: ground-postgres
+vault:
+  addr: http://vault.vault.svc:8200
+  keysPath: secret/data/ground/edge-keys
+  # Secret with key VAULT_TOKEN (policy deploy/vault/ground-ingester.hcl)
+  tokenSecret: ground-ingester-vault
+oidc:
+  issuer: https://keycloak.example.org/realms/ground
+  jwksUrl: http://keycloak.keycloak.svc/realms/ground/protocol/openid-connect/certs
+  audience: review-service
+  role: operator
+
+# Received images. Ingester writes, vision worker reads, so the volume must be
+# ReadWriteMany (EFS, NFS, CephFS). Goes away once images are stored in S3.
+objects:
+  size: 50Gi
+  storageClass: ""
+
+groundIngester:
+  replicas: 2
+  # Secret with tls.crt, tls.key and ca.crt (the CA that signs edge client certs)
+  tlsSecret: ground-ingester-tls
+  maxImageBytes: 67108864
+  service:
+    type: LoadBalancer
+    port: 8443
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 512Mi }
+
+visionWorker:
+  # More replicas than topic partitions just sit idle.
+  replicas: 3
+  model: yolov8n.pt
+  confidence: "0.25"
+  resources:
+    requests: { cpu: "1", memory: 1Gi }
+    limits: { memory: 2Gi }
+
+reviewService:
+  replicas: 1
+  watchLabels: airplane,boat,truck,bus
+  minConfidence: "0.5"
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+# Adds prometheus.io/* annotations to the pods.
+metrics:
+  annotations: true

@@ -1,0 +1,60 @@
+{{- $v := .Values.reviewService -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-review-service
+  labels:
+    {{- include "gs.labels" . | nindent 4 }}
+    app.kubernetes.io/name: review-service
+spec:
+  replicas: {{ $v.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/name: review-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/name: review-service
+      {{- include "gs.metricsAnnotations" (dict "root" . "port" 9104) | nindent 6 }}
+    spec:
+      {{- include "gs.podSecurity" . | nindent 6 }}
+      containers:
+        - name: review-service
+          image: {{ include "gs.image" (dict "root" . "name" "review-service") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "gs.containerSecurity" . | nindent 10 }}
+          env:
+            - { name: KAFKA_BROKERS, value: {{ .Values.kafka.brokers | quote }} }
+            - { name: WATCH_LABELS, value: {{ $v.watchLabels | quote }} }
+            - { name: MIN_CONFIDENCE, value: {{ $v.minConfidence | quote }} }
+            - { name: OIDC_ISSUER, value: {{ .Values.oidc.issuer | quote }} }
+            - { name: OIDC_JWKS_URL, value: {{ .Values.oidc.jwksUrl | quote }} }
+            - { name: OIDC_AUDIENCE, value: {{ .Values.oidc.audience | quote }} }
+            - { name: OIDC_ROLE, value: {{ .Values.oidc.role | quote }} }
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: {{ .Values.postgres.secret }}, key: DATABASE_URL } }
+          ports:
+            - { name: http, containerPort: 8090 }
+            - { name: metrics, containerPort: 9104 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: metrics }
+          livenessProbe:
+            httpGet: { path: /healthz, port: metrics }
+            periodSeconds: 20
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-review-service
+  labels:
+    {{- include "gs.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/name: review-service
+  ports:
+    - { name: http, port: 80, targetPort: http }

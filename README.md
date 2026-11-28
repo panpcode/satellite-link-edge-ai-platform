@@ -1,6 +1,6 @@
 # satellite-link-edge-ai-platform
 
-> **Work in progress.** The secure downlink (edge → ground) works. The vision worker, operator approval and the infrastructure code are next, see [Status](#status).
+> **Work in progress.** The pipeline works end to end in Docker Compose: downlink, detection, report, operator approval, alert. What is still missing is listed under [Status](#status).
 
 A small ground segment for Earth observation imagery. An edge node (satellite or UAV) signs and compresses images and sends them over mutual TLS. The ground side checks who sent each image and that it arrived intact, stores it, and publishes an event for the analysis stage.
 
@@ -28,7 +28,9 @@ The outbox and the object store are plain folders, not databases. The outbox hol
 - [x] Operator login with Keycloak: the review API needs a token with the `operator` role
 - [x] Satellite public keys in Vault, reloaded every minute without a restart
 - [x] Prometheus and a Grafana dashboard for the whole pipeline
-- [ ] Helm chart, Terraform
+- [x] Helm chart for the three ground services
+- [x] Terraform for the S3 image bucket (KMS, versioning, TLS only, write-only and read-only policies)
+- [ ] Ingester and vision worker using S3 instead of a shared volume
 
 ## Quick start
 
@@ -130,6 +132,22 @@ Each service exposes Prometheus metrics (ingester :9102, vision worker :9103, re
 - model time per image, detections by label
 - operator decisions
 
+## Deployment
+
+`deploy/helm/ground-segment` deploys the ingester, vision worker and review service. Redpanda, Postgres, Vault and Keycloak are expected to exist already; their addresses and the names of the secrets go in `values.yaml`. Pods run as non-root with a read-only root filesystem and no capabilities. A NetworkPolicy keeps the vision worker and review service reachable only from inside the namespace and from monitoring. The ingester can run more than one replica because the replay state is in Postgres.
+
+```bash
+helm install gs deploy/helm/ground-segment -n ground --create-namespace -f my-values.yaml
+```
+
+`deploy/terraform` creates the S3 bucket for images: encrypted with its own KMS key, versioned, no public access, plain HTTP refused, moved to Glacier Instant Retrieval after 90 days. It also creates two IAM policies to attach to the service roles: the ingester can only write objects, the vision worker can only read them. The services do not use S3 yet; for now they share a volume.
+
+```bash
+cd deploy/terraform
+cp terraform.tfvars.example terraform.tfvars   # set bucket_name
+terraform init && terraform plan
+```
+
 ## Measured
 
 On a Mac (M4 Pro), Docker Desktop, 0.8 MB test images:
@@ -144,7 +162,7 @@ These are local numbers. They say nothing about a real radio link.
 
 ## Known limits
 
-- Images are stored on a local volume. S3 with server-side encryption comes with the Terraform part.
+- Images are stored on a shared volume. The S3 bucket exists in Terraform but the services do not write to it yet.
 - Keys and certificates are generated locally for development. No revocation yet.
 - Keycloak and Vault run in dev mode: plain HTTP, in-memory storage, fixed dev tokens. The private signing keys stay on the edge node and are not in Vault.
 
@@ -156,4 +174,10 @@ services/ground-ingester     Go, receives and checks downlinks
 services/vision-worker       Python, object detection
 services/review-service      Go, reports, operator decisions, alerts
 scripts/gen-certs.sh         dev CA and certificates
+scripts/vault-load-keys.sh   satellite public keys into Vault (dev)
+deploy/keycloak              dev realm with two users
+deploy/vault                 ingester policy
+deploy/prometheus, grafana   scrape config and dashboard
+deploy/helm/ground-segment   Helm chart
+deploy/terraform             S3 bucket, KMS key, IAM policies
 ```
