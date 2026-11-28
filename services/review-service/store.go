@@ -214,3 +214,21 @@ func (s *Store) MarkAlertSent(ctx context.Context, id int64) error {
 	_, err := s.db.Exec(ctx, `UPDATE reports SET alert_sent_at = now() WHERE id = $1`, id)
 	return err
 }
+
+func (s *Store) CountByStatus(ctx context.Context) (map[string]int, error) {
+	rows, err := s.db.Query(ctx, `SELECT status, count(*) FROM reports GROUP BY status`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var st string
+		var n int
+		if err := rows.Scan(&st, &n); err != nil {
+			return nil, err
+		}
+		out[st] = n
+	}
+	return out, rows.Err()
+}

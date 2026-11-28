@@ -27,7 +27,8 @@ The outbox and the object store are plain folders, not databases. The outbox hol
 - [x] Operator approval: reports wait in `PENDING_REVIEW` until approved or rejected, with an audit log
 - [x] Operator login with Keycloak: the review API needs a token with the `operator` role
 - [x] Satellite public keys in Vault, reloaded every minute without a restart
-- [ ] Helm chart, Terraform, Grafana
+- [x] Prometheus and a Grafana dashboard for the whole pipeline
+- [ ] Helm chart, Terraform
 
 ## Quick start
 
@@ -46,7 +47,7 @@ make alerts     # read alerts from eo.alerts.v1
 make test       # Go, Rust and Python tests
 ```
 
-Redpanda console: http://localhost:8080. Keycloak: http://localhost:8081 (admin/admin). Vault: http://localhost:8200 (token dev-root). Metrics: http://localhost:9102/metrics (ingester), http://localhost:9103/metrics (vision worker).
+Grafana: http://localhost:3000. Redpanda console: http://localhost:8080. Keycloak: http://localhost:8081 (admin/admin). Vault: http://localhost:8200 (token dev-root). Prometheus: http://localhost:9090.
 
 ## How a downlink is checked
 
@@ -118,6 +119,16 @@ Every call needs a Keycloak access token whose `realm_access.roles` contains `op
 | GET | `/v1/reports?status=PENDING_REVIEW` | list |
 | GET | `/v1/reports/{id}` | one report with its audit trail |
 | POST | `/v1/reports/{id}/decision` | `{"decision":"approve"\|"reject","note":"..."}` |
+
+## Monitoring
+
+Each service exposes Prometheus metrics (ingester :9102, vision worker :9103, review service :9104). The compose file runs Prometheus and Grafana with one provisioned dashboard, `deploy/grafana/dashboards/ground-segment.json`:
+
+- reports waiting for review, downlinks accepted and refused, alerts sent
+- downlinks per minute by result (accepted, duplicate, 401, 403, 409, ...)
+- ingest time p50/p95, bytes received compressed and raw
+- model time per image, detections by label
+- operator decisions
 
 ## Measured
 

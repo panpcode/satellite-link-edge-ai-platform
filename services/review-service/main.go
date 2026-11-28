@@ -33,6 +33,10 @@ var (
 		Name: "review_alerts_sent_total",
 		Help: "Alerts published after approval.",
 	})
+	reportsGauge = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "review_reports",
+		Help: "Reports in the database by status.",
+	}, []string{"status"})
 )
 
 type Config struct {
@@ -223,6 +227,11 @@ func sendAlerts(ctx context.Context, cl *kgo.Client, topic string, store *Store,
 	t := time.NewTicker(10 * time.Second)
 	defer t.Stop()
 	for {
+		if counts, err := store.CountByStatus(ctx); err == nil {
+			for _, st := range []string{StatusPending, StatusApproved, StatusRejected} {
+				reportsGauge.WithLabelValues(st).Set(float64(counts[st]))
+			}
+		}
 		reports, err := store.UnsentAlerts(ctx)
 		if err != nil && ctx.Err() == nil {
 			log.Warn("unsent alerts", "err", err)
@@ -284,6 +293,9 @@ func run(log *slog.Logger) error {
 	}
 	defer cl.Close()
 
+	for _, d := range []string{"approve", "reject"} {
+		decisionsTotal.WithLabelValues(d)
+	}
 	s := &Server{store: store, log: log, kick: make(chan struct{}, 1)}
 	auth := NewAuth(ctx, cfg.Issuer, cfg.JWKSURL, cfg.Audience, cfg.Role)
 	srv := &http.Server{Addr: cfg.Addr, Handler: auth.Wrap(s.routes()), ReadHeaderTimeout: 5 * time.Second}
