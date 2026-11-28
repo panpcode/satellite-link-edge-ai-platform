@@ -39,6 +39,17 @@ services:
       interval: 3s
       retries: 20
 
+  # Dev mode: in-memory, unsealed, root token dev-root.
+  vault:
+    image: hashicorp/vault:1.18.3
+    cap_add: [IPC_LOCK]
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: dev-root
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+      VAULT_ADDR: http://127.0.0.1:8200
+    ports:
+      - "8200:8200"
+
   ground-ingester:
     build: services/ground-ingester
     depends_on:
@@ -49,14 +60,14 @@ services:
     environment:
       KAFKA_BROKERS: redpanda:9092
       DATABASE_URL: postgres://ground:ground@postgres:5432/ground
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ingester-dev-token
       TLS_CERT: /app/certs/ground-ingester.crt
       TLS_KEY: /app/certs/ground-ingester.key
       TLS_CA: /app/certs/ca.crt
-      EDGE_KEYS_DIR: /app/keys
       OBJECT_DIR: /data/objects
     volumes:
       - ./certs:/app/certs:ro
-      - ./keys:/app/keys:ro
       - objects:/data/objects
     ports:
       - "8443:8443"

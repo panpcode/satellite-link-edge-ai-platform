@@ -86,7 +86,7 @@ func newTestServer(t *testing.T, replay Replay) (*Server, *memPublisher) {
 	pub := &memPublisher{}
 	return &Server{
 		cfg:    Config{ObjectDir: t.TempDir(), MaxImageBytes: 1 << 20},
-		keys:   KeyRegistry{"SAT-01": testKey().Public().(ed25519.PublicKey)},
+		keys:   NewKeys(KeyRegistry{"SAT-01": testKey().Public().(ed25519.PublicKey)}),
 		replay: replay,
 		pub:    pub,
 		log:    slog.New(slog.NewTextHandler(io.Discard, nil)),

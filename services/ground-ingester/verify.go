@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -73,32 +71,6 @@ func ParseFrame(h http.Header) (*Frame, error) {
 	return f, nil
 }
 
-type KeyRegistry map[string]ed25519.PublicKey
-
-// Reads <dir>/<SAT-ID>.pub (base64, 32 bytes)
-func LoadKeys(dir string) (KeyRegistry, error) {
-	paths, err := filepath.Glob(filepath.Join(dir, "*.pub"))
-	if err != nil {
-		return nil, err
-	}
-	reg := KeyRegistry{}
-	for _, p := range paths {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			return nil, err
-		}
-		key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))
-		if err != nil || len(key) != ed25519.PublicKeySize {
-			return nil, fmt.Errorf("%s: not a base64 Ed25519 public key", p)
-		}
-		reg[strings.TrimSuffix(filepath.Base(p), ".pub")] = ed25519.PublicKey(key)
-	}
-	if len(reg) == 0 {
-		return nil, fmt.Errorf("no *.pub keys in %s", dir)
-	}
-	return reg, nil
-}
-
 func (r KeyRegistry) VerifySignature(f *Frame) error {
 	pub, ok := r[f.SatID]
 	if !ok {
@@ -110,8 +82,6 @@ func (r KeyRegistry) VerifySignature(f *Frame) error {
 	return nil
 }
 
-// Seq must increase per satellite. Resending the last frame (same seq and
-// hash) is a duplicate, not a replay, so the edge can retry after a lost response.
 func Decompress(body io.Reader, maxBytes int64) ([]byte, error) {
 	dec, err := zstd.NewReader(body, zstd.WithDecoderMaxMemory(uint64(maxBytes)), zstd.WithDecoderConcurrency(1))
 	if err != nil {

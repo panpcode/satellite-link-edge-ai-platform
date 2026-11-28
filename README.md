@@ -26,14 +26,15 @@ The outbox and the object store are plain folders, not databases. The outbox hol
 - [x] Report step: a short report when a watched object is detected
 - [x] Operator approval: reports wait in `PENDING_REVIEW` until approved or rejected, with an audit log
 - [x] Operator login with Keycloak: the review API needs a token with the `operator` role
-- [ ] Vault (keys), Helm chart, Terraform, Grafana
+- [x] Satellite public keys in Vault, reloaded every minute without a restart
+- [ ] Helm chart, Terraform, Grafana
 
 ## Quick start
 
 Needs Docker. Go 1.26 for running the Go tests outside Docker.
 
 ```bash
-make up         # dev certs + signing key for SAT-01, then Redpanda, console, ingester
+make up         # dev certs and signing key for SAT-01, keys into Vault, then all services
 # put some .jpg/.png/.tif files in sample-data/
 make send       # sign, compress and send everything in sample-data/
 make flush      # send frames still waiting in outbox/
@@ -45,7 +46,7 @@ make alerts     # read alerts from eo.alerts.v1
 make test       # Go, Rust and Python tests
 ```
 
-Redpanda console: http://localhost:8080. Keycloak: http://localhost:8081 (admin/admin). Metrics: http://localhost:9102/metrics (ingester), http://localhost:9103/metrics (vision worker).
+Redpanda console: http://localhost:8080. Keycloak: http://localhost:8081 (admin/admin). Vault: http://localhost:8200 (token dev-root). Metrics: http://localhost:9102/metrics (ingester), http://localhost:9103/metrics (vision worker).
 
 ## How a downlink is checked
 
@@ -60,6 +61,8 @@ Every request goes through these checks, cheapest first. The first one that fail
 | `X-Seq` higher than the last accepted one | 409 |
 | Decompressed size under the limit (64 MB) | 413 |
 | SHA-256 of the image equals the signed hash | 422 |
+
+The ingester gets the satellites' public keys from Vault (`secret/ground/edge-keys`, one field per satellite). Its token has a policy that can only read that one secret (`deploy/vault/ground-ingester.hcl`). Keys are reloaded every minute, so adding a satellite is `make keys SATS="SAT-01 SAT-02" && make vault-keys`, no restart. If Vault is unreachable during a reload, the ingester keeps the keys it already has. Without `VAULT_ADDR` it reads `keys/*.pub` from a folder instead.
 
 The TLS certificate and the signing key are separate on purpose. TLS only protects one hop. The signature stays with the image, so it can still be checked after the image has passed through a relay or been stored and forwarded later.
 
@@ -132,7 +135,7 @@ These are local numbers. They say nothing about a real radio link.
 
 - Images are stored on a local volume. S3 with server-side encryption comes with the Terraform part.
 - Keys and certificates are generated locally for development. No revocation yet.
-- Keycloak runs in dev mode over plain HTTP with an in-memory database.
+- Keycloak and Vault run in dev mode: plain HTTP, in-memory storage, fixed dev tokens. The private signing keys stay on the edge node and are not in Vault.
 
 ## Layout
 

@@ -40,6 +40,9 @@ type Config struct {
 	Addr, MetricsAddr         string
 	CertFile, KeyFile, CAFile string
 	KeysDir, ObjectDir        string
+	VaultAddr, VaultToken     string
+	VaultKeysPath             string
+	KeysRefresh               time.Duration
 	Brokers, Topic            string
 	DatabaseURL               string
 	MaxImageBytes             int64
@@ -47,6 +50,10 @@ type Config struct {
 
 func configFromEnv() Config {
 	max, _ := strconv.ParseInt(env("MAX_IMAGE_BYTES", "67108864"), 10, 64)
+	refresh, err := time.ParseDuration(env("KEYS_REFRESH", "1m"))
+	if err != nil || refresh <= 0 {
+		refresh = time.Minute
+	}
 	return Config{
 		Addr:          env("LISTEN_ADDR", ":8443"),
 		MetricsAddr:   env("METRICS_ADDR", ":9102"),
@@ -54,6 +61,10 @@ func configFromEnv() Config {
 		KeyFile:       env("TLS_KEY", "certs/ground-ingester.key"),
 		CAFile:        env("TLS_CA", "certs/ca.crt"),
 		KeysDir:       env("EDGE_KEYS_DIR", "keys"),
+		VaultAddr:     os.Getenv("VAULT_ADDR"),
+		VaultToken:    os.Getenv("VAULT_TOKEN"),
+		VaultKeysPath: env("VAULT_KEYS_PATH", "secret/data/ground/edge-keys"),
+		KeysRefresh:   refresh,
 		ObjectDir:     env("OBJECT_DIR", "data/objects"),
 		Brokers:       os.Getenv("KAFKA_BROKERS"),
 		DatabaseURL:   os.Getenv("DATABASE_URL"),
@@ -71,7 +82,7 @@ func env(k, def string) string {
 
 type Server struct {
 	cfg    Config
-	keys   KeyRegistry
+	keys   *Keys
 	replay Replay
 	pub    Publisher
 	log    *slog.Logger
@@ -221,10 +232,18 @@ func main() {
 
 func run(log *slog.Logger) error {
 	cfg := configFromEnv()
-	keys, err := LoadKeys(cfg.KeysDir)
-	if err != nil {
-		return err
+	src, from := DirKeys(cfg.KeysDir), cfg.KeysDir
+	if cfg.VaultAddr != "" {
+		src, from = VaultKeys(cfg.VaultAddr, cfg.VaultToken, cfg.VaultKeysPath), cfg.VaultAddr
 	}
+	reg, err := src(context.Background())
+	if err != nil {
+		return fmt.Errorf("keys from %s: %w", from, err)
+	}
+	if len(reg) == 0 {
+		log.Warn("no satellite keys yet, every downlink will be refused until they are added", "from", from)
+	}
+	keys := NewKeys(reg)
 	tc, err := tlsConfig(cfg)
 	if err != nil {
 		return err
@@ -266,7 +285,11 @@ func run(log *slog.Logger) error {
 	errc := make(chan error, 2)
 	go func() { errc <- srv.ListenAndServeTLS("", "") }()
 	go func() { errc <- opsSrv.ListenAndServe() }()
-	log.Info("listening", "addr", cfg.Addr, "metrics", cfg.MetricsAddr, "satellites", len(keys), "kafka", cfg.Brokers != "", "postgres", cfg.DatabaseURL != "")
+	log.Info("listening", "addr", cfg.Addr, "metrics", cfg.MetricsAddr, "satellites", keys.Len(), "keys_from", from, "kafka", cfg.Brokers != "", "postgres", cfg.DatabaseURL != "")
+
+	refreshCtx, stopRefresh := context.WithCancel(context.Background())
+	defer stopRefresh()
+	go keys.Refresh(refreshCtx, src, cfg.KeysRefresh, log)
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)

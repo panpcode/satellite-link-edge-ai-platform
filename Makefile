@@ -3,7 +3,7 @@ SAT ?= SAT-01
 IMAGES ?= sample-data
 EDGE = docker compose run --rm edge-satellite-tx
 
-.PHONY: certs keys up down logs send flush events detections alerts reports approve reject test
+.PHONY: certs keys vault-keys up down logs send flush events detections alerts reports approve reject test
 
 # Dev CA + server cert + one client cert per satellite
 certs:
@@ -14,7 +14,13 @@ keys:
 	@for s in $(SATS); do [ -f keys/$$s.key ] || $(EDGE) keygen --sat-id $$s --out-dir keys; done
 
 up: certs keys
+	docker compose up -d vault
+	scripts/vault-load-keys.sh
 	docker compose up -d --build
+
+# Push keys/*.pub to Vault again, e.g. after make keys SATS="SAT-01 SAT-02"
+vault-keys:
+	scripts/vault-load-keys.sh
 
 down:
 	docker compose down
