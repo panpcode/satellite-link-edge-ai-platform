@@ -1,6 +1,6 @@
 # satellite-link-edge-ai-platform
 
-> **Work in progress.** The pipeline works end to end in Docker Compose: downlink, detection, report, operator approval, alert. What is still missing is listed under [Status](#status).
+> **Work in progress.** The pipeline works end to end in Docker Compose: downlink, detection, report, operator approval, alert. What is still missing is listed under [Known limits](#known-limits).
 
 A small ground segment for Earth observation imagery. An edge node (satellite or UAV) signs and compresses images and sends them over mutual TLS. The ground side checks who sent each image and that it arrived intact, stores it, and publishes an event for the analysis stage.
 
@@ -14,27 +14,9 @@ Events go through Redpanda. It speaks the Kafka protocol, so the services use no
 
 The outbox and the object store are plain folders, not databases. The outbox holds frames the edge has not sent yet, one file each. The object store keeps received images named by their SHA-256; it moves to S3 later.
 
-## Status
-
-- [x] Edge transmitter: SHA-256, Ed25519 signature, zstd, mTLS (rustls), retries
-- [x] Store and forward: frames that cannot be sent wait in an outbox and go out in order at the next contact
-- [x] Ground ingester: mTLS, sender identity check, signature, replay protection, Redpanda events, Prometheus metrics
-- [x] Replay state in Postgres, so it survives an ingester restart
-- [x] Shared test vector: Rust and Go agree on the signed message byte for byte
-- [x] Vision worker: YOLOv8 on every received image, detections to Redpanda
-- [ ] Model trained on overhead imagery (xView / DOTA)
-- [x] Report step: a short report when a watched object is detected
-- [x] Operator approval: reports wait in `PENDING_REVIEW` until approved or rejected, with an audit log
-- [x] Operator login with Keycloak: the review API needs a token with the `operator` role
-- [x] Satellite public keys in Vault, reloaded every minute without a restart
-- [x] Prometheus and a Grafana dashboard for the whole pipeline
-- [x] Helm chart for the three ground services
-- [x] Terraform for the S3 image bucket (KMS, versioning, TLS only, write-only and read-only policies)
-- [ ] Ingester and vision worker using S3 instead of a shared volume
-
 ## Quick start
 
-Needs Docker. Go 1.26 for running the Go tests outside Docker.
+Needs Docker, `make`, `curl` and `jq`. Go 1.26 for running the Go tests outside Docker. The first `make up` takes a few minutes because it builds the images (the vision worker image includes PyTorch).
 
 ```bash
 make up         # dev certs and signing key for SAT-01, keys into Vault, then all services
@@ -166,6 +148,7 @@ These are local numbers. They say nothing about a real radio link.
 
 ## Known limits
 
+- The vision model is the stock COCO `yolov8n`, not trained on overhead imagery.
 - Images are stored on a shared volume. The S3 bucket exists in Terraform but the services do not write to it yet.
 - Keys and certificates are generated locally for development. No revocation yet.
 - Keycloak and Vault run in dev mode: plain HTTP, in-memory storage, fixed dev tokens. The private signing keys stay on the edge node and are not in Vault.
