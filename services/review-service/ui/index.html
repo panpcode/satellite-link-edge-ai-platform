@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Report review</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="dot"></span>
+      <span>Report review</span>
+    </div>
+    <div class="who" id="who" hidden>
+      <span id="username"></span>
+      <button class="link" id="logout">Log out</button>
+    </div>
+  </header>
+
+  <div class="notice" id="notice" hidden></div>
+
+  <main class="layout" id="app" hidden>
+    <aside class="side">
+      <nav class="tabs" id="tabs">
+        <button data-status="PENDING_REVIEW" class="active">Pending <span class="count" id="pending-count"></span></button>
+        <button data-status="APPROVED">Approved</button>
+        <button data-status="REJECTED">Rejected</button>
+      </nav>
+      <ul class="list" id="list"></ul>
+      <p class="empty" id="list-empty" hidden>Nothing here.</p>
+    </aside>
+
+    <section class="detail" id="detail">
+      <p class="empty big" id="detail-empty">Select a report.</p>
+      <article id="report" hidden>
+        <div class="head">
+          <div>
+            <h1 id="r-title"></h1>
+            <p class="meta" id="r-meta"></p>
+          </div>
+          <span class="badge" id="r-status"></span>
+        </div>
+
+        <figure class="photo">
+          <div class="frame" id="frame">
+            <img id="r-img" alt="Received image">
+            <svg id="r-boxes" preserveAspectRatio="none"></svg>
+          </div>
+          <figcaption id="r-imgnote" class="meta"></figcaption>
+        </figure>
+
+        <p class="summary" id="r-summary"></p>
+
+        <div class="grid">
+          <section>
+            <h2>Detections</h2>
+            <table class="dets">
+              <thead><tr><th>Object</th><th>Confidence</th><th>Box (px)</th></tr></thead>
+              <tbody id="r-dets"></tbody>
+            </table>
+          </section>
+          <section>
+            <h2>Audit trail</h2>
+            <ol class="audit" id="r-audit"></ol>
+          </section>
+        </div>
+
+        <section class="decide" id="decide">
+          <h2>Decision</h2>
+          <textarea id="note" rows="2" maxlength="500" placeholder="Note (optional)"></textarea>
+          <div class="buttons">
+            <button class="approve" id="approve">Approve and send alert</button>
+            <button class="reject" id="reject">Reject</button>
+          </div>
+          <p class="error" id="decide-error" hidden></p>
+        </section>
+      </article>
+    </section>
+  </main>
+</body>
+</html>

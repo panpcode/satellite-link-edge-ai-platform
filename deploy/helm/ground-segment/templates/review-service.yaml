@@ -33,6 +33,8 @@ spec:
             - { name: OIDC_JWKS_URL, value: {{ .Values.oidc.jwksUrl | quote }} }
             - { name: OIDC_AUDIENCE, value: {{ .Values.oidc.audience | quote }} }
             - { name: OIDC_ROLE, value: {{ .Values.oidc.role | quote }} }
+            - { name: OIDC_UI_CLIENT, value: {{ .Values.oidc.uiClient | quote }} }
+            - { name: OBJECT_DIR, value: /data/objects }
             - name: DATABASE_URL
               valueFrom: { secretKeyRef: { name: {{ .Values.postgres.secret }}, key: DATABASE_URL } }
           ports:
@@ -45,6 +47,11 @@ spec:
             periodSeconds: 20
           resources:
             {{- toYaml $v.resources | nindent 12 }}
+          volumeMounts:
+            - { name: objects, mountPath: /data/objects, readOnly: true }
+      volumes:
+        - name: objects
+          persistentVolumeClaim: { claimName: {{ .Release.Name }}-objects, readOnly: true }
 ---
 apiVersion: v1
 kind: Service

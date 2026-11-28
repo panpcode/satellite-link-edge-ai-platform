@@ -31,7 +31,7 @@ make alerts     # read alerts from eo.alerts.v1
 make test       # Go, Rust and Python tests
 ```
 
-Grafana: http://localhost:3000. Redpanda console: http://localhost:8080. Keycloak: http://localhost:8081 (admin/admin). Vault: http://localhost:8200 (token dev-root). Prometheus: http://localhost:9090.
+Review page: http://localhost:8090 (log in as alice / alice). Grafana: http://localhost:3000. Redpanda console: http://localhost:8080. Keycloak: http://localhost:8081 (admin/admin). Vault: http://localhost:8200 (token dev-root). Prometheus: http://localhost:9090.
 
 ## How a downlink is checked
 
@@ -96,12 +96,15 @@ Reports are stored in Postgres with status `PENDING_REVIEW`. An operator approve
 
 An approved report is published to `eo.alerts.v1`. The approval is saved first and a separate loop sends the alert and marks it sent, so if Redpanda is down the alert goes out later instead of being lost.
 
-Every call needs a Keycloak access token whose `realm_access.roles` contains `operator`. The service checks the signature against the realm keys, the issuer, the audience (`review-service`) and the expiry. The operator name stored in the audit log is `preferred_username` from the token, so it cannot be typed in by the caller. The dev realm in `deploy/keycloak/` has two users: `alice` (operator) and `bob` (no role, gets 403). Their passwords are their names; the Makefile uses the password grant only to keep the demo short.
+Operators use the review page at http://localhost:8090. It lists the reports, shows the received photo with the watched objects boxed, the detections and the audit trail, and has Approve and Reject buttons with a note. Login goes through Keycloak in the browser (authorization code flow with PKCE, public client `review-ui`). The page is plain HTML and JavaScript served by the review service, with no build step. The photo is fetched from `/v1/reports/{id}/image` with the operator's token like any other API call, so it cannot be opened without logging in.
+
+Every call needs a Keycloak access token whose `realm_access.roles` contains `operator`. The service checks the signature against the realm keys, the issuer, the audience (`review-service`) and the expiry. The operator name stored in the audit log is `preferred_username` from the token, so it cannot be typed in by the caller. The dev realm in `deploy/keycloak/` has two users: `alice` (operator) and `bob` (no role, gets 403). Their passwords are their names. The Makefile targets use the password grant through a separate client (`review-cli`) only to keep the command-line demo short.
 
 | Method | Path | |
 |---|---|---|
 | GET | `/v1/reports?status=PENDING_REVIEW` | list |
 | GET | `/v1/reports/{id}` | one report with its audit trail |
+| GET | `/v1/reports/{id}/image` | the photo the report is about |
 | POST | `/v1/reports/{id}/decision` | `{"decision":"approve"\|"reject","note":"..."}` |
 
 ## Monitoring

@@ -20,8 +20,10 @@ oidc:
   jwksUrl: http://keycloak.keycloak.svc/realms/ground/protocol/openid-connect/certs
   audience: review-service
   role: operator
+  # Public client for the review page (authorization code + PKCE)
+  uiClient: review-ui
 
-# Received images. Ingester writes, vision worker reads, so the volume must be
+# Received images. Ingester writes, vision worker and review service read, so the volume must be
 # ReadWriteMany (EFS, NFS, CephFS). Goes away once images are stored in S3.
 objects:
   size: 50Gi

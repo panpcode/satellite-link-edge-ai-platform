@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -47,6 +49,8 @@ type Config struct {
 	Rule              Rule
 	Issuer, JWKSURL   string
 	Audience, Role    string
+	UIClientID        string
+	ObjectDir         string
 }
 
 func configFromEnv() Config {
@@ -63,6 +67,8 @@ func configFromEnv() Config {
 		JWKSURL:     env("OIDC_JWKS_URL", "http://localhost:8081/realms/ground/protocol/openid-connect/certs"),
 		Audience:    env("OIDC_AUDIENCE", "review-service"),
 		Role:        env("OIDC_ROLE", "operator"),
+		UIClientID:  env("OIDC_UI_CLIENT", "review-ui"),
+		ObjectDir:   env("OBJECT_DIR", "data/objects"),
 	}
 }
 
@@ -74,15 +80,17 @@ func env(k, def string) string {
 }
 
 type Server struct {
-	store *Store
-	log   *slog.Logger
-	kick  chan struct{} // wakes the alert sender after an approval
+	store     *Store
+	log       *slog.Logger
+	kick      chan struct{} // wakes the alert sender after an approval
+	objectDir string
 }
 
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/reports", s.list)
 	mux.HandleFunc("GET /v1/reports/{id}", s.get)
+	mux.HandleFunc("GET /v1/reports/{id}/image", s.image)
 	mux.HandleFunc("POST /v1/reports/{id}/decision", s.decide)
 	return mux
 }
@@ -105,6 +113,43 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 	}
 	rep, err := s.store.Get(r.Context(), id)
 	s.reply(w, rep, err)
+}
+
+var sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// image serves the photo a report is about. The file name comes from the
+// database, never from the request, and must be a plain hash.
+func (s *Server) image(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "bad id", http.StatusBadRequest)
+		return
+	}
+	rep, err := s.store.Get(r.Context(), id)
+	if err != nil {
+		s.reply(w, nil, err)
+		return
+	}
+	if !sha256Re.MatchString(rep.SHA256) {
+		http.Error(w, "no image for this report", http.StatusNotFound)
+		return
+	}
+	data, err := os.ReadFile(filepath.Join(s.objectDir, rep.SHA256))
+	if errors.Is(err, os.ErrNotExist) {
+		http.Error(w, "image not in the object store", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		s.reply(w, nil, err)
+		return
+	}
+	ctype := http.DetectContentType(data)
+	if !strings.HasPrefix(ctype, "image/") {
+		ctype = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Write(data)
 }
 
 func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
@@ -296,9 +341,16 @@ func run(log *slog.Logger) error {
 	for _, d := range []string{"approve", "reject"} {
 		decisionsTotal.WithLabelValues(d)
 	}
-	s := &Server{store: store, log: log, kick: make(chan struct{}, 1)}
+	s := &Server{store: store, log: log, kick: make(chan struct{}, 1), objectDir: cfg.ObjectDir}
 	auth := NewAuth(ctx, cfg.Issuer, cfg.JWKSURL, cfg.Audience, cfg.Role)
-	srv := &http.Server{Addr: cfg.Addr, Handler: auth.Wrap(s.routes()), ReadHeaderTimeout: 5 * time.Second}
+	ui, err := UI(cfg.Issuer, cfg.UIClientID)
+	if err != nil {
+		return err
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/v1/", auth.Wrap(s.routes()))
+	mux.Handle("/", ui)
+	srv := &http.Server{Addr: cfg.Addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	ops := http.NewServeMux()
 	ops.Handle("/metrics", promhttp.Handler())
 	ops.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })

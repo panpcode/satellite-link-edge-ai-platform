@@ -113,8 +113,11 @@ services:
       DATABASE_URL: postgres://ground:ground@postgres:5432/ground
       OIDC_ISSUER: http://localhost:8081/realms/ground
       OIDC_JWKS_URL: http://keycloak:8080/realms/ground/protocol/openid-connect/certs
+      OBJECT_DIR: /data/objects
       WATCH_LABELS: airplane,boat,truck,bus
       MIN_CONFIDENCE: "0.5"
+    volumes:
+      - objects:/data/objects:ro
     ports:
       - "8090:8090"
       - "9104:9104"
