@@ -38,12 +38,17 @@ detections:
 alerts:
 	docker compose exec redpanda rpk topic consume eo.alerts.v1 -o start -n 10 -f '%v\n'
 
-reports:
-	@curl -s 'localhost:8090/v1/reports?status=PENDING_REVIEW' | jq -r '.[] | "\(.id)  \(.summary)"'
+# Dev users from deploy/keycloak: alice (operator), bob (no operator role). Password = username.
+OPERATOR ?= alice
+TOKEN = $$(curl -s localhost:8081/realms/ground/protocol/openid-connect/token \
+	-d grant_type=password -d client_id=review-cli -d username=$(OPERATOR) -d password=$(OPERATOR) | jq -r .access_token)
 
-# make approve ID=3 OPERATOR=alice NOTE="checked"
+reports:
+	@curl -s -H "Authorization: Bearer $(TOKEN)" 'localhost:8090/v1/reports?status=PENDING_REVIEW' | jq -r '.[] | "\(.id)  \(.summary)"'
+
+# make approve ID=3 NOTE="checked"
 approve reject:
-	@curl -s -X POST localhost:8090/v1/reports/$(ID)/decision -H 'X-Operator: $(OPERATOR)' \
+	@curl -s -X POST localhost:8090/v1/reports/$(ID)/decision -H "Authorization: Bearer $(TOKEN)" \
 		-d '{"decision":"$@","note":"$(NOTE)"}' -w '\n'
 
 test:

@@ -75,6 +75,21 @@ services:
     ports:
       - "9103:9103"
 
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.7
+    command: start-dev --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # Tokens carry this issuer whether they are fetched from the host or from inside compose.
+      KC_HOSTNAME: http://localhost:8081
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./deploy/keycloak:/opt/keycloak/data/import:ro
+    ports:
+      - "8081:8080"
+
   review-service:
     build: services/review-service
     depends_on:
@@ -85,6 +100,8 @@ services:
     environment:
       KAFKA_BROKERS: redpanda:9092
       DATABASE_URL: postgres://ground:ground@postgres:5432/ground
+      OIDC_ISSUER: http://localhost:8081/realms/ground
+      OIDC_JWKS_URL: http://keycloak:8080/realms/ground/protocol/openid-connect/certs
       WATCH_LABELS: airplane,boat,truck,bus
       MIN_CONFIDENCE: "0.5"
     ports:

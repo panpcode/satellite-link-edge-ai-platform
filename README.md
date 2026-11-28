@@ -25,8 +25,8 @@ The outbox and the object store are plain folders, not databases. The outbox hol
 - [ ] Model trained on overhead imagery (xView / DOTA)
 - [x] Report step: a short report when a watched object is detected
 - [x] Operator approval: reports wait in `PENDING_REVIEW` until approved or rejected, with an audit log
-- [ ] Operator login instead of a name in a header
-- [ ] Keycloak (operator login) and Vault (keys), Helm chart, Terraform, Grafana
+- [x] Operator login with Keycloak: the review API needs a token with the `operator` role
+- [ ] Vault (keys), Helm chart, Terraform, Grafana
 
 ## Quick start
 
@@ -40,12 +40,12 @@ make flush      # send frames still waiting in outbox/
 make events     # read events from eo.downlink.v1
 make detections # read detections from eo.detections.v1
 make reports    # reports waiting for review
-make approve ID=1 OPERATOR=alice NOTE="seen it"   # or make reject ...
+make approve ID=1 NOTE="seen it"   # or make reject ..., logs in as alice
 make alerts     # read alerts from eo.alerts.v1
 make test       # Go, Rust and Python tests
 ```
 
-Redpanda console: http://localhost:8080. Metrics: http://localhost:9102/metrics (ingester), http://localhost:9103/metrics (vision worker).
+Redpanda console: http://localhost:8080. Keycloak: http://localhost:8081 (admin/admin). Metrics: http://localhost:9102/metrics (ingester), http://localhost:9103/metrics (vision worker).
 
 ## How a downlink is checked
 
@@ -108,6 +108,8 @@ Reports are stored in Postgres with status `PENDING_REVIEW`. An operator approve
 
 An approved report is published to `eo.alerts.v1`. The approval is saved first and a separate loop sends the alert and marks it sent, so if Redpanda is down the alert goes out later instead of being lost.
 
+Every call needs a Keycloak access token whose `realm_access.roles` contains `operator`. The service checks the signature against the realm keys, the issuer, the audience (`review-service`) and the expiry. The operator name stored in the audit log is `preferred_username` from the token, so it cannot be typed in by the caller. The dev realm in `deploy/keycloak/` has two users: `alice` (operator) and `bob` (no role, gets 403). Their passwords are their names; the Makefile uses the password grant only to keep the demo short.
+
 | Method | Path | |
 |---|---|---|
 | GET | `/v1/reports?status=PENDING_REVIEW` | list |
@@ -130,6 +132,7 @@ These are local numbers. They say nothing about a real radio link.
 
 - Images are stored on a local volume. S3 with server-side encryption comes with the Terraform part.
 - Keys and certificates are generated locally for development. No revocation yet.
+- Keycloak runs in dev mode over plain HTTP with an in-memory database.
 
 ## Layout
 

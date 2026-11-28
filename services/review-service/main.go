@@ -41,6 +41,8 @@ type Config struct {
 	Brokers           string
 	InTopic, OutTopic string
 	Rule              Rule
+	Issuer, JWKSURL   string
+	Audience, Role    string
 }
 
 func configFromEnv() Config {
@@ -53,6 +55,10 @@ func configFromEnv() Config {
 		InTopic:     env("IN_TOPIC", "eo.detections.v1"),
 		OutTopic:    env("OUT_TOPIC", "eo.alerts.v1"),
 		Rule:        ParseRule(env("WATCH_LABELS", "airplane,boat,truck,bus"), minConf),
+		Issuer:      env("OIDC_ISSUER", "http://localhost:8081/realms/ground"),
+		JWKSURL:     env("OIDC_JWKS_URL", "http://localhost:8081/realms/ground/protocol/openid-connect/certs"),
+		Audience:    env("OIDC_AUDIENCE", "review-service"),
+		Role:        env("OIDC_ROLE", "operator"),
 	}
 }
 
@@ -135,15 +141,6 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 	}
 	rep, err := s.store.Get(r.Context(), id)
 	s.reply(w, rep, err)
-}
-
-// For now the operator name comes from a header. Real login comes next.
-func operator(r *http.Request) (string, error) {
-	name := strings.TrimSpace(r.Header.Get("X-Operator"))
-	if name == "" {
-		return "", errors.New("X-Operator header required")
-	}
-	return name, nil
 }
 
 func (s *Server) reply(w http.ResponseWriter, v any, err error) {
@@ -288,7 +285,8 @@ func run(log *slog.Logger) error {
 	defer cl.Close()
 
 	s := &Server{store: store, log: log, kick: make(chan struct{}, 1)}
-	srv := &http.Server{Addr: cfg.Addr, Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second}
+	auth := NewAuth(ctx, cfg.Issuer, cfg.JWKSURL, cfg.Audience, cfg.Role)
+	srv := &http.Server{Addr: cfg.Addr, Handler: auth.Wrap(s.routes()), ReadHeaderTimeout: 5 * time.Second}
 	ops := http.NewServeMux()
 	ops.Handle("/metrics", promhttp.Handler())
 	ops.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
@@ -299,7 +297,7 @@ func run(log *slog.Logger) error {
 	go func() { errc <- opsSrv.ListenAndServe() }()
 	go func() { errc <- consume(ctx, cl, store, cfg.Rule, log) }()
 	go sendAlerts(ctx, cl, cfg.OutTopic, store, s.kick, log)
-	log.Info("listening", "addr", cfg.Addr, "metrics", cfg.MetricsAddr, "watch", cfg.Rule.Watch, "min_confidence", cfg.Rule.MinConfidence)
+	log.Info("listening", "addr", cfg.Addr, "metrics", cfg.MetricsAddr, "issuer", cfg.Issuer, "watch", cfg.Rule.Watch, "min_confidence", cfg.Rule.MinConfidence)
 
 	select {
 	case err := <-errc:

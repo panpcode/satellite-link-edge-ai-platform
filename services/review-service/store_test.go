@@ -47,17 +47,23 @@ func TestReviewFlow(t *testing.T) {
 		t.Fatalf("second create should be a no-op: id=%d err=%v", again, err)
 	}
 
-	srv := httptest.NewServer((&Server{store: store, log: slog.New(slog.NewTextHandler(io.Discard, nil)), kick: make(chan struct{}, 1)}).routes())
+	auth, sign := testAuth(t)
+	s := &Server{store: store, log: slog.New(slog.NewTextHandler(io.Discard, nil)), kick: make(chan struct{}, 1)}
+	srv := httptest.NewServer(auth.Wrap(s.routes()))
 	defer srv.Close()
-	decide := func(operator, body string) int {
-		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/reports/"+strconv.FormatInt(id, 10)+"/decision", strings.NewReader(body))
-		if operator != "" {
-			req.Header.Set("X-Operator", operator)
+	do := func(method, path, user, body string) *http.Response {
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		if user != "" {
+			req.Header.Set("Authorization", "Bearer "+sign(tokenOpts{user: user, roles: []string{"operator"}}))
 		}
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
+		return res
+	}
+	decide := func(operator, body string) int {
+		res := do(http.MethodPost, "/v1/reports/"+strconv.FormatInt(id, 10)+"/decision", operator, body)
 		res.Body.Close()
 		return res.StatusCode
 	}
@@ -76,10 +82,7 @@ func TestReviewFlow(t *testing.T) {
 		}
 	}
 
-	res, err := http.Get(srv.URL + "/v1/reports/" + strconv.FormatInt(id, 10))
-	if err != nil {
-		t.Fatal(err)
-	}
+	res := do(http.MethodGet, "/v1/reports/"+strconv.FormatInt(id, 10), "alice", "")
 	defer res.Body.Close()
 	var rep Report
 	if err := json.NewDecoder(res.Body).Decode(&rep); err != nil {
