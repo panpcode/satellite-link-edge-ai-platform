@@ -148,6 +148,10 @@ cp terraform.tfvars.example terraform.tfvars   # set bucket_name
 terraform init && terraform plan
 ```
 
+## CI
+
+`.github/workflows/ci.yml` runs on every push: Go vet and tests (with a Postgres service, so the database tests run too), Rust fmt, clippy and tests, the Python tests, `helm lint` and `terraform validate`. On `main` it then builds the four images and pushes them to `ghcr.io/panpcode/satellite-link-edge-ai-platform/<service>`, which is where the Helm chart pulls from.
+
 ## Measured
 
 On a Mac (M4 Pro), Docker Desktop, 0.8 MB test images:
