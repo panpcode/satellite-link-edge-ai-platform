@@ -178,9 +178,12 @@ async function show(id) {
 
   const tbody = $("r-dets");
   tbody.replaceChildren();
-  for (const d of r.detections) {
-    const tr = el("tr");
-    tr.append(el("td", d.label), el("td", d.confidence.toFixed(2)), el("td", d.box.map((v) => Math.round(v)).join(", ")));
+  const uncertain = r.uncertain || [];
+  for (const [d, unsure] of [...r.detections.map((d) => [d, false]), ...uncertain.map((d) => [d, true])]) {
+    const tr = el("tr", null, unsure ? "unsure" : "");
+    const name = el("td", d.label);
+    if (unsure) name.append(el("span", "uncertain", "tag"));
+    tr.append(name, el("td", d.confidence.toFixed(2)), el("td", d.box.map((v) => Math.round(v)).join(", ")));
     tbody.append(tr);
   }
 
@@ -226,8 +229,12 @@ async function showImage(r) {
     svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
     const ns = "http://www.w3.org/2000/svg";
     const scale = w / img.clientWidth;
-    for (const d of r.detections) {
+    const uncertain = r.uncertain || [];
+    const all = [...uncertain.map((d) => [d, true]), ...r.detections.map((d) => [d, false])];
+    for (const [d, unsure] of all) {
       const [x1, y1, x2, y2] = d.box;
+      const g = document.createElementNS(ns, "g");
+      if (unsure) g.setAttribute("class", "unsure");
       const rect = document.createElementNS(ns, "rect");
       rect.setAttribute("x", x1);
       rect.setAttribute("y", y1);
@@ -239,9 +246,12 @@ async function showImage(r) {
       t.setAttribute("font-size", 13 * scale);
       t.setAttribute("stroke-width", 6 * scale);
       t.textContent = `${d.label} ${d.confidence.toFixed(2)}`;
-      svg.append(rect, t);
+      g.append(rect, t);
+      svg.append(g);
     }
-    $("r-imgnote").textContent = `${w} × ${h} px, ${r.detections.length} watched object(s) marked`;
+    let note = `${w} × ${h} px · red: ${r.detections.length} detected`;
+    if (uncertain.length) note += ` · yellow dashed: ${uncertain.length} uncertain, check by eye`;
+    $("r-imgnote").textContent = note;
   };
   img.src = imageURL;
 }

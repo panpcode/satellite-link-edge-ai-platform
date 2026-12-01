@@ -42,9 +42,10 @@ func TestReviewFlow(t *testing.T) {
 	ev.SHA256 = hex.EncodeToString(sum[:])
 	ev.SatID, ev.Seq = "SAT-TEST", uint64(time.Now().UnixNano())
 	objects := t.TempDir()
-	hits := ParseRule("truck,boat", 0.5).Matches(ev)
+	rule := ParseRule("truck,boat", 0.5)
+	hits, uncertain := rule.Matches(ev), rule.Uncertain(ev)
 
-	id, err := store.Create(ctx, ev, Summary(ev, hits), hits)
+	id, err := store.Create(ctx, ev, Summary(ev, hits), hits, uncertain)
 	if err != nil || id == 0 {
 		t.Fatalf("create: id=%d err=%v", id, err)
 	}
@@ -52,12 +53,12 @@ func TestReviewFlow(t *testing.T) {
 		_, _ = store.db.Exec(ctx, `DELETE FROM audit_log WHERE report_id = $1`, id)
 		_, _ = store.db.Exec(ctx, `DELETE FROM reports WHERE id = $1`, id)
 	})
-	if again, err := store.Create(ctx, ev, "x", hits); err != nil || again != 0 {
+	if again, err := store.Create(ctx, ev, "x", hits, nil); err != nil || again != 0 {
 		t.Fatalf("redelivered event should be a no-op: id=%d err=%v", again, err)
 	}
 	next := *ev
 	next.Seq++
-	resent, err := store.Create(ctx, &next, "same picture, new frame", hits)
+	resent, err := store.Create(ctx, &next, "same picture, new frame", hits, nil)
 	if err != nil || resent == 0 {
 		t.Fatalf("same picture in a new frame should get its own report: id=%d err=%v", resent, err)
 	}
@@ -109,6 +110,9 @@ func TestReviewFlow(t *testing.T) {
 	}
 	if rep.Status != StatusApproved || rep.DecidedBy == nil || *rep.DecidedBy != "alice" {
 		t.Fatalf("got status %s by %v", rep.Status, rep.DecidedBy)
+	}
+	if !strings.Contains(string(rep.Uncertain), `"confidence":0.3`) {
+		t.Fatalf("uncertain = %s", rep.Uncertain)
 	}
 	var actions []string
 	for _, a := range rep.Audit {

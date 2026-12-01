@@ -13,6 +13,7 @@
   --bad: #b3261e;
   --bad-soft: #fbe9e7;
   --box: #ff3b30;
+  --unsure: #ffcc00;
   color-scheme: light dark;
 }
 
@@ -137,6 +138,8 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: v
 .frame img { max-width: 100%; max-height: 62vh; display: block; }
 .frame svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .frame rect { fill: none; stroke: var(--box); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.frame .unsure rect { stroke: var(--unsure); stroke-dasharray: 6 4; }
+.frame .unsure text { stroke: var(--unsure); fill: #000; }
 .frame text {
   fill: #fff;
   paint-order: stroke;
@@ -160,6 +163,15 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: v
 .dets { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 .dets th, .dets td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); }
 .dets th { color: var(--muted); font-weight: 500; font-size: 12px; }
+.dets tr.unsure td { color: var(--muted); }
+.tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-size: 11px;
+  background: var(--pending-soft);
+  color: var(--pending);
+}
 .dets td:nth-child(3) { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
 
 .audit { list-style: none; margin: 0; padding: 0; }

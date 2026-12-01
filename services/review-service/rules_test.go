@@ -22,6 +22,9 @@ func TestRule(t *testing.T) {
 	if len(hits) != 3 {
 		t.Fatalf("got %d hits, want 3 (two trucks over 0.5 and the boat)", len(hits))
 	}
+	if u := r.Uncertain(testEvent()); len(u) != 1 || u[0].Confidence != 0.30 {
+		t.Fatalf("uncertain = %v, want the truck at 0.30", u)
+	}
 	if r.Matches(&DetectionEvent{Detections: []Detection{{Label: "person", Confidence: 0.99}}}) != nil {
 		t.Fatal("person is not watched")
 	}

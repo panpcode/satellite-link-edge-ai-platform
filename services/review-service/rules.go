@@ -50,6 +50,18 @@ func (r Rule) Matches(ev *DetectionEvent) []Detection {
 	return hits
 }
 
+// Uncertain returns watched labels the model saw below MinConfidence. They do
+// not create a report, but the operator should see them in one.
+func (r Rule) Uncertain(ev *DetectionEvent) []Detection {
+	var out []Detection
+	for _, d := range ev.Detections {
+		if r.Watch[d.Label] && d.Confidence < r.MinConfidence {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 // Summary is the text the operator reads first.
 // Example: "SAT-01 seq 9, captured 2026-11-28 13:24 UTC: 2 truck (best 0.91), 1 boat (0.62). Also seen: 4 person."
 func Summary(ev *DetectionEvent, hits []Detection) string {

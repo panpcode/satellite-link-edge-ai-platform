@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS reports (
 -- One report per frame. Older databases had the image hash as the unique key.
 ALTER TABLE reports DROP CONSTRAINT IF EXISTS reports_sha256_key;
 CREATE UNIQUE INDEX IF NOT EXISTS reports_frame ON reports (sat_id, seq);
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS uncertain jsonb NOT NULL DEFAULT '[]';
 CREATE INDEX IF NOT EXISTS reports_status ON reports (status, created_at);
 CREATE INDEX IF NOT EXISTS reports_unsent ON reports (id) WHERE status = 'APPROVED' AND alert_sent_at IS NULL;
 
@@ -65,6 +66,7 @@ type Report struct {
 	Model       string          `json:"model"`
 	Summary     string          `json:"summary"`
 	Detections  json.RawMessage `json:"detections"`
+	Uncertain   json.RawMessage `json:"uncertain"`
 	Status      string          `json:"status"`
 	CreatedAt   time.Time       `json:"created_at"`
 	DecidedAt   *time.Time      `json:"decided_at,omitempty"`
@@ -100,18 +102,25 @@ func (s *Store) Close() { s.db.Close() }
 // Create is idempotent on (sat_id, seq), so a redelivered detection event does
 // not create a second report, but the same picture sent again in a new frame
 // does. It returns 0 if the report already existed.
-func (s *Store) Create(ctx context.Context, ev *DetectionEvent, summary string, hits []Detection) (int64, error) {
+func (s *Store) Create(ctx context.Context, ev *DetectionEvent, summary string, hits, uncertain []Detection) (int64, error) {
 	dets, err := json.Marshal(hits)
+	if err != nil {
+		return 0, err
+	}
+	if uncertain == nil {
+		uncertain = []Detection{}
+	}
+	unc, err := json.Marshal(uncertain)
 	if err != nil {
 		return 0, err
 	}
 	var id int64
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
-			INSERT INTO reports (sha256, sat_id, seq, captured_at, object_uri, model, summary, detections)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			INSERT INTO reports (sha256, sat_id, seq, captured_at, object_uri, model, summary, detections, uncertain)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			ON CONFLICT (sat_id, seq) DO NOTHING RETURNING id`,
-			ev.SHA256, ev.SatID, int64(ev.Seq), time.UnixMilli(ev.CaptureTsMs), ev.ObjectURI, ev.Model, summary, dets,
+			ev.SHA256, ev.SatID, int64(ev.Seq), time.UnixMilli(ev.CaptureTsMs), ev.ObjectURI, ev.Model, summary, dets, unc,
 		).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -125,13 +134,13 @@ func (s *Store) Create(ctx context.Context, ev *DetectionEvent, summary string, 
 	return id, err
 }
 
-const reportCols = `id, sha256, sat_id, seq, captured_at, object_uri, model, summary, detections,
+const reportCols = `id, sha256, sat_id, seq, captured_at, object_uri, model, summary, detections, uncertain,
 	status, created_at, decided_at, decided_by, note, alert_sent_at`
 
 func scanReport(row pgx.Row) (*Report, error) {
 	var r Report
 	err := row.Scan(&r.ID, &r.SHA256, &r.SatID, &r.Seq, &r.CapturedAt, &r.ObjectURI, &r.Model, &r.Summary,
-		&r.Detections, &r.Status, &r.CreatedAt, &r.DecidedAt, &r.DecidedBy, &r.Note, &r.AlertSentAt)
+		&r.Detections, &r.Uncertain, &r.Status, &r.CreatedAt, &r.DecidedAt, &r.DecidedBy, &r.Note, &r.AlertSentAt)
 	return &r, err
 }
 

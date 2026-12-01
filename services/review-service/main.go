@@ -232,7 +232,7 @@ func consume(ctx context.Context, cl *kgo.Client, store *Store, rule Rule, log *
 				eventsTotal.WithLabelValues("ignored").Inc()
 				return
 			}
-			id, err := store.Create(ctx, &ev, Summary(&ev, hits), hits)
+			id, err := store.Create(ctx, &ev, Summary(&ev, hits), hits, rule.Uncertain(&ev))
 			if err != nil {
 				failed = err
 				return
